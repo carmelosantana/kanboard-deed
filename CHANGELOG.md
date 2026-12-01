@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — unreleased
+## 1.2.0 — 2026-12-01
 
 - Moved Deed's settings page to Harbor's settings kit.
 - Applied Harbor's `data-table`, `pill`, and `status` slots to the watchlist, expiry badges, and refresh status.
