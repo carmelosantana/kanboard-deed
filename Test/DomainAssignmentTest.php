@@ -13,7 +13,7 @@ class DomainAssignmentTest extends Base
 {
     use ReleasesConnection;
 
-    public function testProjectsFollowMembershipAndAllowKeepingAnInaccessibleProject(): void
+    public function testProjectsFollowWriteRolesAndKeepingNeedsWriteAccess(): void
     {
         $projects = $this->container['projectModel'];
         $allowed = (int) $projects->create(['name' => 'Project A'], 1, true);
@@ -25,7 +25,7 @@ class DomainAssignmentTest extends Base
         $this->assertSame([$allowed => 'Project A'], $assignment->projects($manager, false));
         $this->assertSame([$allowed => 'Project A', $hidden => 'Project B'], $assignment->projects(1, true));
         $this->assertSame('project', $assignment->check($manager, false, $allowed, $hidden, 0));
-        $this->assertNull($assignment->check($manager, false, $hidden, $hidden, 0));
+        $this->assertSame('project', $assignment->check($manager, false, $hidden, $hidden, 0));
         $this->assertNull($assignment->check($manager, false, $hidden, $allowed, 0));
         $this->assertNull($assignment->check($manager, false, $hidden, 0, 0));
         $this->assertNull($assignment->check(1, true, $allowed, $hidden, 0));

@@ -98,10 +98,13 @@ final class ProcedureTest extends Base
         $allowed = (int) $projects->create(['name' => 'Renewals'], 1, true);
         $hidden = (int) $projects->create(['name' => 'Private', 'is_private' => 1]);
         $this->container['projectUserRoleModel']->addUser($allowed, $manager, Role::PROJECT_MEMBER);
+        $outsider = (int) $users->create(['username' => 'outsider']);
+        $this->container['projectUserRoleModel']->addUser($allowed, $assignee, Role::PROJECT_MEMBER);
         $domains = $this->container['deedDomainModel'];
 
         foreach ([
             [],
+            ['domains' => 'example.com', 'project_id' => $allowed, 'assignee_id' => $outsider],
             ['domains' => ''],
             ['domains' => " ,\n"],
             ['domains' => []],
@@ -163,6 +166,8 @@ final class ProcedureTest extends Base
         $allowed = (int) $projects->create(['name' => 'Renewals'], 1, true);
         $hidden = (int) $projects->create(['name' => 'Private', 'is_private' => 1]);
         $this->container['projectUserRoleModel']->addUser($allowed, $manager, Role::PROJECT_MEMBER);
+        $this->container['projectUserRoleModel']->addUser($allowed, $assignee, Role::PROJECT_MEMBER);
+        $outsider = (int) $users->create(['username' => 'outsider']);
         $domains = $this->container['deedDomainModel'];
         $id = $domains->create('example.com', $manager);
         $alreadyHidden = $domains->create('example.org', 1, $hidden);
@@ -177,6 +182,8 @@ final class ProcedureTest extends Base
         foreach ([
             ['domain_id' => $id, 'project_id' => $hidden, 'assignee_id' => 0],
             ['domain_id' => $id, 'project_id' => 0, 'assignee_id' => $disabled],
+            ['domain_id' => $id, 'project_id' => $allowed, 'assignee_id' => $outsider],
+            ['domain_id' => $alreadyHidden, 'project_id' => $hidden, 'assignee_id' => 0],
             ['domain_id' => (string) $id, 'project_id' => 0, 'assignee_id' => 0],
             ['domain_id' => $id, 'project_id' => '0', 'assignee_id' => 0],
             ['domain_id' => $id, 'project_id' => 0, 'assignee_id' => '0'],
@@ -189,12 +196,9 @@ final class ProcedureTest extends Base
             $this->assertSame($updated, $domains->get($id));
         }
 
-        $this->assertTrue($this->call('deedDomainUpdate', [
-            'domain_id' => $alreadyHidden, 'project_id' => $hidden, 'assignee_id' => $assignee,
-        ]));
-        $kept = $domains->get($alreadyHidden);
-        $this->assertSame($hidden, (int) $kept['project_id']);
-        $this->assertSame($assignee, (int) $kept['assignee_id']);
+        // Keeping a project the manager cannot write to is refused, as on the edit page (1.0.2).
+        $this->assertSame($hidden, (int) $domains->get($alreadyHidden)['project_id']);
+        $this->assertSame(0, (int) $domains->get($alreadyHidden)['assignee_id']);
     }
 
     public function testRefreshReturnsTheRowWithStatus(): void

@@ -85,6 +85,14 @@ class DomainController extends BaseController
             return;
         }
 
+        // A refresh evaluates the renewal, which creates, comments on and closes tasks in the linked project
+        // (or the default one): do not let a user without write access there trigger that.
+        $domain = $this->deedDomainModel->get($id);
+        if ($domain !== null && !$this->deedDomainAssignment->canRefresh($domain, $this->userSession->getId(), $this->userSession->isAdmin())) {
+            $this->response->text(t('You cannot refresh a domain whose project you cannot write to.'), 403);
+            return;
+        }
+
         $updated = $this->deedRefreshService->refresh($id);
         if ($updated === null && $this->deedDomainModel->get($id) === null) {
             $this->response->text(t('Domain not found.'), 404);
@@ -156,7 +164,11 @@ class DomainController extends BaseController
                 return;
             }
 
-            $error = $invalidAssignment === 'project' ? t('Select an accessible project.') : t('Select an active assignee.');
+            $error = match ($invalidAssignment) {
+                'project' => t('Select an accessible project.'),
+                'member' => t('Select an assignee who is a member of that project.'),
+                default => t('Select an active assignee.'),
+            };
             if ($invalidAssignment !== 'project') {
                 $selection['project_id'] = $keepProject && $projectId === $currentProjectId ? 'keep' : $projectId;
             }
