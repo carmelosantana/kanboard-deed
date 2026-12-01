@@ -250,6 +250,22 @@ class DomainControllerTest extends Base
         $this->assertSame(self::DOMAIN, trim($table->querySelector('tbody th[scope="row"]')->textContent));
     }
 
+    public function testDomainTablesScrollHorizontallyWithoutCappingHeight(): void
+    {
+        $css = file_get_contents(__DIR__.'/../Assets/css/deed.css');
+        $this->assertSame(1, preg_match(
+            '/(?:^|})\s*\[data-slot="data-table"\]\s*>\s*\.table-wrap:has\(\s*>\s*table\.deed-domains\s*\)\s*\{([^}]+)\}/',
+            $css,
+            $wrap
+        ), 'Expected a rule scoped to Deed table scroll regions.');
+        $this->assertMatchesRegularExpression('/(?:^|;)\s*overflow-x:\s*auto\s*;/', $wrap[1]);
+        $this->assertMatchesRegularExpression('/(?:^|;)\s*max-block-size:\s*none\s*;/', $wrap[1]);
+        $this->assertMatchesRegularExpression(
+            '/(?:^|})\s*\[data-slot="data-table"\]:has\(\s*>\s*\.table-wrap\s*>\s*table\.deed-domains\s*\)\s*\{[^}]*\bcontain:\s*inline-size\s*;/',
+            $css
+        );
+    }
+
     public function testTableMarksExpiryThresholdsAndStaleRecords(): void
     {
         $domains = $this->container['deedDomainModel'];

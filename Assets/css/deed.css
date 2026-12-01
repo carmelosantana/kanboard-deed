@@ -36,6 +36,15 @@
     list-style: none;
 }
 
+[data-slot="data-table"]:has(> .table-wrap > table.deed-domains) {
+    contain: inline-size;
+}
+
+[data-slot="data-table"] > .table-wrap:has(> table.deed-domains) {
+    overflow-x: auto;
+    max-block-size: none;
+}
+
 .deed-domains button {
     white-space: nowrap;
 }
