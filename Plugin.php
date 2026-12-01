@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Deed;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Deed\Api\DeedProcedure;
 use Kanboard\Plugin\Deed\Client\Bootstrap;
 use Kanboard\Plugin\Deed\Client\HttpFetcher;
 use Kanboard\Plugin\Deed\Client\RdapClient;
@@ -75,6 +76,22 @@ class Plugin extends Base
                 }
             );
         };
+
+        if (isset($this->container['api'])) {
+            $procedure = new DeedProcedure($this->container);
+            $handler = $this->container['api']->getProcedureHandler();
+            foreach ([
+                'deedDomainList',
+                'deedDomainGet',
+                'deedDomainAdd',
+                'deedDomainRefresh',
+                'deedDomainUpdate',
+                'deedDomainRemove',
+                'deedLookup',
+            ] as $method) {
+                $handler->withClassAndMethod($method, $procedure);
+            }
+        }
 
         $container = $this->container;
         $container['cli']->add(new RefreshCommand($container));
