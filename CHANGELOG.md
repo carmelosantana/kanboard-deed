@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — unreleased
+
+- Moved Deed's settings page to Harbor's settings kit.
+- Applied Harbor's `data-table`, `pill`, and `status` slots to the watchlist, expiry badges, and refresh status.
+- Styled domain detail facts as a definition list and aligned Deed's styles with Harbor's D20 tokens.
+- Scoped Harbor's settings and ops assets to the Deed routes that use them.
+- Harbor 2.3.0 recommended, not required. All pages work with core Kanboard markup when Harbor is absent.
+- This release contains no security-relevant changes.
+
 ## 1.1.0 — unreleased
 
 - Added seven JSON-RPC procedures for the domain watchlist and RDAP lookups, available to app managers and administrators.
