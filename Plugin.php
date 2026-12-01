@@ -103,6 +103,7 @@ class Plugin extends Base
             'show' => 'deed/domains/show/:domain_id',
             'dns' => 'deed/domains/dns/:domain_id',
             'edit' => 'deed/domains/edit/:domain_id',
+            'confirm' => 'deed/domains/confirm/:domain_id',
             'remove' => 'deed/domains/remove/:domain_id',
         ];
         foreach ($domainActions as $action => $path) {

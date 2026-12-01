@@ -171,6 +171,25 @@ class DomainControllerTest extends Base
         $this->assertNull($location);
     }
 
+    public function testDetailAndRowOpenTheConfirmModal(): void
+    {
+        $id = $this->container['deedDomainModel']->create('example.com', 1);
+        [$status, $detail] = $this->dispatch('deed/domains/show/'.$id, Role::APP_MANAGER);
+        $this->assertSame(200, $status);
+
+        $confirmUrl = $this->container['helper']->url->href('DomainController', 'confirm', [
+            'plugin' => 'Deed', 'domain_id' => $id,
+        ]);
+        $modalLink = '<a(?=[^>]* href="'.preg_quote($confirmUrl, '~').'")(?=[^>]* class="js-modal-confirm")';
+        $this->assertMatchesRegularExpression('~'.$modalLink.'[^>]*>Remove</a>~', $detail);
+        $this->assertDoesNotMatchRegularExpression('~<h[1-6][^>]*>\s*Remove example\.com~', $detail);
+        $this->assertStringNotContainsString('Remove example.com from the watchlist?', $detail);
+
+        [$status, $list] = $this->dispatch('deed/domains', Role::APP_MANAGER);
+        $this->assertSame(200, $status);
+        $this->assertMatchesRegularExpression('~'.$modalLink.'[^>]* aria-label="Remove example\.com"~', $list);
+    }
+
     public function testListAndDetailShowRegistrationStatuses(): void
     {
         $domains = $this->container['deedDomainModel'];

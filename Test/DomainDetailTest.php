@@ -161,31 +161,66 @@ class DomainDetailTest extends Base
         $this->assertSame((int) $project, (int) $domains->get($this->domainId)['project_id']);
     }
 
-    public function testRemovalRequiresConfirmationAndCsrfBeforeDeleting(): void
+    public function testRemoveIsPostOnlyWithCsrf(): void
     {
-        [$status, $body] = $this->dispatch('remove');
-        $this->assertSame(200, $status);
-        $this->assertStringContainsString('method="post"', $body);
-        $this->assertStringContainsString('Remove example.com', $body);
+        [$status, $body, $headers] = $this->dispatch('remove');
+        $this->assertSame(405, $status);
+        $this->assertSame('POST', $headers['Allow'] ?? null);
+        $this->assertSame('Use POST to remove a domain.', $body);
         $domains = $this->container['deedDomainModel'];
         $this->assertNotNull($domains->get($this->domainId));
 
         $this->assertSame(403, $this->dispatch('remove', ['csrf_token' => 'invalid'])[0]);
         $this->assertNotNull($domains->get($this->domainId));
-        $this->assertSame(303, $this->dispatch('remove', [])[0]);
+
+        $index = $this->container['helper']->url->to('DomainController', 'index', ['plugin' => 'Deed']);
+        [$status, , $headers] = $this->dispatch('remove', []);
+        $this->assertSame(303, $status);
+        $this->assertSame($index, $headers['Location'] ?? null);
         $this->assertNull($domains->get($this->domainId));
+
+        $other = $domains->create('example.org', 1);
+        [$status, , $headers] = $this->dispatch('remove', [], id: (string) $other, ajax: true);
+        $this->assertSame(303, $status);
+        $this->assertSame($index, $headers['X-Ajax-Redirect'] ?? null);
+        $this->assertNull($domains->get($other));
+    }
+
+    public function testConfirmRendersTheModalForm(): void
+    {
+        [$status, $body] = $this->dispatch('confirm');
+        $this->assertSame(200, $status);
+        $this->assertStringNotContainsString('<html', $body);
+        $this->assertMatchesRegularExpression('~<div class="page-header">\s*<h2>Remove</h2>~', $body);
+        $this->assertStringContainsString('Remove example.com from the watchlist?', $body);
+        $removeUrl = $this->container['helper']->url->href('DomainController', 'remove', [
+            'plugin' => 'Deed', 'domain_id' => $this->domainId,
+        ]);
+        $this->assertStringContainsString('<form method="post" action="'.$removeUrl.'">', $body);
+        $this->assertSame(1, preg_match('~<input type="hidden" name="csrf_token" value="([^"]+)"~', $body, $csrf));
+        $this->assertTrue($this->container['token']->validateCSRFToken($csrf[1]));
+        $this->assertStringContainsString('<button type="submit" class="btn btn-red">Remove</button>', $body);
+        $this->assertStringContainsString('<a href="#" class="js-modal-close">Cancel</a>', $body);
+        $this->assertSame(404, $this->dispatch('confirm', id: '')[0]);
     }
 
     public function testRoutesRequireWatchlistPermissionAndAnExistingDomain(): void
     {
-        foreach (['show', 'dns', 'edit', 'remove'] as $action) {
-            $this->assertSame(403, $this->dispatch($action, role: Role::APP_USER)[0]);
-            $this->assertSame(404, $this->dispatch($action, id: 'missing')[0]);
-            $this->assertSame(404, $this->dispatch($action, id: '9999')[0]);
+        foreach (['show', 'dns', 'edit', 'confirm', 'remove'] as $action) {
+            $post = $action === 'remove' ? [] : null;
+            $this->assertSame(403, $this->dispatch($action, $post, role: Role::APP_USER)[0]);
+            $this->assertSame(404, $this->dispatch($action, $post, id: 'missing')[0]);
+            $this->assertSame(404, $this->dispatch($action, $post, id: '9999')[0]);
         }
     }
 
-    private function dispatch(string $action, ?array $post = null, string $role = Role::APP_MANAGER, ?string $id = null): array
+    private function dispatch(
+        string $action,
+        ?array $post = null,
+        string $role = Role::APP_MANAGER,
+        ?string $id = null,
+        bool $ajax = false
+    ): array
     {
         $user = $this->container['userModel']->getById(1);
         $user['role'] = $role;
@@ -198,10 +233,18 @@ class DomainDetailTest extends Base
             'REQUEST_URI' => '/deed/domains/'.$action.'/'.($id ?? $this->domainId),
             'REQUEST_METHOD' => $post === null ? 'GET' : 'POST',
             'SCRIPT_NAME' => '/index.php',
+            'HTTP_X_REQUESTED_WITH' => $ajax ? 'XMLHttpRequest' : '',
         ], [], $post ?? []);
         $response = new class($this->container) extends Response {
             public int $code = 200;
             public string $body = '';
+            public array $headers = [];
+
+            public function withHeader($header, $value)
+            {
+                $this->headers[$header] = $value;
+                return parent::withHeader($header, $value);
+            }
 
             public function withStatusCode($statusCode)
             {
@@ -231,6 +274,6 @@ class DomainDetailTest extends Base
             }
         })->execute();
 
-        return [$response->code, $response->body];
+        return [$response->code, $response->body, $response->headers];
     }
 }

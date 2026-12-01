@@ -169,23 +169,27 @@ class DomainController extends BaseController
         ], $error === null ? 200 : 400);
     }
 
+    public function confirm(): void
+    {
+        $domain = $this->requestedDomain();
+        if ($domain !== null) {
+            $this->response->html($this->template->render('Deed:domain/remove', ['domain' => $domain]));
+        }
+    }
+
     public function remove(): void
     {
-        if ($this->request->isPost()) {
-            $this->checkCSRFForm();
-        }
-        $domain = $this->requestedDomain();
-        if ($domain === null) {
+        if (!$this->request->isPost()) {
+            $this->response->withHeader('Allow', 'POST')->text(t('Use POST to remove a domain.'), 405);
             return;
         }
+        $this->checkCSRFForm();
 
-        if ($this->request->isPost()) {
+        $domain = $this->requestedDomain();
+        if ($domain !== null) {
             $this->deedDomainModel->remove((int) $domain['id']);
             $this->redirectTo('index');
-            return;
         }
-
-        $this->renderPage('show', t('Remove %s', $domain['name']), ['domain' => $domain, 'view' => 'remove']);
     }
 
     private function readId(mixed $value): ?int

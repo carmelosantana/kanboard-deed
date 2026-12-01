@@ -7,7 +7,7 @@ $domainRoute = ['plugin' => 'Deed', 'domain_id' => $domain['id']];
         <li><?= $this->url->link(t('Back to Domains'), 'DomainController', 'index', ['plugin' => 'Deed']) ?></li>
         <?php if ($view === 'detail'): ?>
             <li><?= $this->url->link(t('Edit'), 'DomainController', 'edit', $domainRoute) ?></li>
-            <li><?= $this->url->link(t('Remove'), 'DomainController', 'remove', $domainRoute) ?></li>
+            <li><?= $this->modal->confirmLink(t('Remove'), 'DomainController', 'confirm', $domainRoute) ?></li>
         <?php endif ?>
     </ul>
 </div>
@@ -24,15 +24,6 @@ $domainRoute = ['plugin' => 'Deed', 'domain_id' => $domain['id']];
         <?= $this->form->select('assignee_id', $assignees, $selection) ?>
         <div class="form-actions">
             <button type="submit" class="btn btn-blue"><?= t('Save') ?></button>
-            <?= $this->url->link(t('Cancel'), 'DomainController', 'show', $domainRoute) ?>
-        </div>
-    </form>
-<?php elseif ($view === 'remove'): ?>
-    <p><?= $this->text->e(t('Remove %s from the watchlist?', $domain['name'])) ?></p>
-    <form method="post" action="<?= $this->url->href('DomainController', 'remove', $domainRoute) ?>">
-        <?= $this->form->csrf() ?>
-        <div class="form-actions">
-            <button type="submit" class="btn btn-red"><?= t('Remove') ?></button>
             <?= $this->url->link(t('Cancel'), 'DomainController', 'show', $domainRoute) ?>
         </div>
     </form>

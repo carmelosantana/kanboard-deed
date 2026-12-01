@@ -77,6 +77,13 @@
                                 <input type="hidden" name="domain_id" value="<?= (int) $domain['id'] ?>">
                                 <button type="submit" class="btn"
                                         aria-label="<?= $this->text->e(t('Refresh %s now', $domain['name'])) ?>"><?= t('Refresh now') ?></button>
+                                <?php
+                                $removeLink = $this->modal->confirm('trash-o', t('Remove'), 'DomainController', 'confirm', [
+                                    'plugin' => 'Deed', 'domain_id' => $domain['id'],
+                                ]);
+                                $removeLabel = $this->text->e(t('Remove %s', $domain['name']));
+                                ?>
+                                <?= str_replace('<a href=', '<a aria-label="'.$removeLabel.'" href=', $removeLink) ?>
                             </form>
                         </td>
                     </tr>
