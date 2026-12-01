@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — unreleased
+
+- Added seven JSON-RPC procedures for the domain watchlist and RDAP lookups, available to app managers and administrators.
+- Remove now opens Kanboard's confirmation modal from the watchlist and the domain detail page.
+- Fixed clipped Change history numbers on phones.
+- Changed the second heading on the Deed settings page to a subheading.
+
 ## 1.0.1 — 2026-11-25
 
 - The settings controller is now `DeedSettingsController`. Kanboard keys access rules by short controller name,

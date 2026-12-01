@@ -47,6 +47,41 @@ request at a time). For a large watchlist, or a quiet instance, add a daily cron
 
 `./cli deed:refresh --domain example.com` refreshes one domain now.
 
+## API
+
+Deed's JSON-RPC procedures require an authenticated app manager or administrator, using their Kanboard username
+and personal access token or password. Calls using the application token are refused.
+
+| Procedure | Params | Returns |
+|---|---|---|
+| `deedDomainList` | Optional `project_id` (`0` for all projects) | Watchlist rows |
+| `deedDomainGet` | Exactly one of `domain_id` or `name` | Domain detail record, or `null` if the domain is absent |
+| `deedDomainAdd` | `domains` (a string or list of strings, split on commas, spaces or newlines), optional `project_id` and `assignee_id` | Bulk-add result with `added`, `existing` and `invalid` lists |
+| `deedDomainRefresh` | `domain_id` | Refreshed watchlist row with status `ok`, `not_found`, `unsupported` or `error`, or `null` if the domain is absent |
+| `deedDomainUpdate` | `domain_id`, `project_id`, `assignee_id` | `true` on success. Uses the same project access and active assignee checks as the edit page |
+| `deedDomainRemove` | `domain_id` | `true` if removed, `false` if the domain is absent |
+| `deedLookup` | `query` (a domain, IPv4 or IPv6 address, or ASN) | The lookup type, normalized query value and parsed RDAP record, using the same cache as the Lookup page |
+
+Watchlist rows contain `id`, `name`, `registrar`, `expires_at` (Unix seconds or `null`), `days_left` (integer or
+`null`), `status`, `project_id`, `project_name` (string or `null`), `assignee_id`, `last_checked_at` and `stale`
+(boolean). Detail records add `last_error`, `registered_at`, `registry_expires_at`, `registrar_expires_at`,
+`statuses` and `nameservers` (both lists), `last_success_at` and `renewal_task_id` (integer or `null`). Live DNS
+is available on the domain detail page.
+
+Pass IDs as integers. For add and update, use `0` for an unassigned project or assignee. Invalid parameters,
+including invalid project or assignee assignments, return JSON-RPC error `-32602`.
+
+API refreshes and lookups follow the same [RDAP politeness rules](#politeness) as the pages, including caching,
+2-second request spacing per RDAP server, `429 Retry-After` and refresh failure back-off.
+
+Set `KB_URL` to your Kanboard base URL, `KB_USER` to your username and `KB_TOKEN` to your personal access token.
+
+```bash
+curl -u "$KB_USER:$KB_TOKEN" "${KB_URL%/}/jsonrpc.php" \
+  -H 'Content-Type: application/json' \
+  --data '{"jsonrpc": "2.0", "id": 1, "method": "deedDomainAdd", "params": {"domains": "example.com"}}'
+```
+
 ## Politeness
 
 Registries ask for light, identifiable use, and Deed keeps to that: it sends `Kanboard-Deed/<version> (+<your
