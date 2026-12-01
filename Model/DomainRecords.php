@@ -31,10 +31,14 @@ final class DomainRecords
         return $this->buildRows(null, true);
     }
 
-    public function detail(array $domain): array
+    /**
+     * The detail record. $canViewProject decides whether the caller may see the open renewal task in a project,
+     * as the detail page does: renewal_task_id is null when they cannot.
+     */
+    public function detail(array $domain, Closure $canViewProject): array
     {
         $projectNames = $this->projectNames([$domain]);
-        $renewal = $this->renewals->openRenewalFor((int) $domain['id']);
+        $renewal = $this->renewals->openRenewalFor((int) $domain['id'], $canViewProject);
 
         return $this->buildRow($domain, $projectNames, intdiv(($this->clock)(), 86400)) + [
             'last_error' => $domain['last_error'],
