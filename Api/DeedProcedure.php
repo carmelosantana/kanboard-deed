@@ -101,6 +101,17 @@ final class DeedProcedure
             throw new ResponseException('Invalid params', -32602);
         }
 
+        $existing = $this->container['deedDomainModel']->get($domain_id);
+        if ($existing === null) {
+            return null;
+        }
+        // Same rule as the Refresh button: a refresh writes renewal tasks in the linked (or default) project
+        // and in every project still holding an open renewal task for the domain.
+        $userSession = $this->container['userSession'];
+        if (!$this->container['deedDomainAssignment']->canRefresh($existing, $userSession->getId(), $userSession->isAdmin())) {
+            throw new AccessDeniedException();
+        }
+
         $domain = $this->container['deedRefreshService']->refresh($domain_id);
         if ($domain === null) {
             return null;

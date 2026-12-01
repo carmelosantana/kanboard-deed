@@ -201,6 +201,82 @@ final class ProcedureTest extends Base
         $this->assertSame(0, (int) $domains->get($alreadyHidden)['assignee_id']);
     }
 
+    public static function readOnlyRoles(): iterable
+    {
+        yield 'viewer' => [Role::PROJECT_VIEWER];
+        yield 'custom role' => ['Read Mostly'];
+        yield 'not a member' => [null];
+    }
+
+    /** @dataProvider readOnlyRoles */
+    public function testAddAndUpdateRefuseProjectsTheManagerCannotWriteTo(?string $role): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $project = (int) $this->container['projectModel']->create(['name' => 'Read Only']);
+        $writable = (int) $this->container['projectModel']->create(['name' => 'Writable']);
+        $this->grant($project, $manager, $role);
+        $this->container['projectUserRoleModel']->addUser($writable, $manager, Role::PROJECT_MEMBER);
+        $domains = $this->container['deedDomainModel'];
+        $linked = $domains->create('linked.example', 1, $project);
+
+        $this->assertInvalidParams('deedDomainAdd', ['domains' => 'example.com', 'project_id' => $project]);
+        $this->assertInvalidParams('deedDomainUpdate', ['domain_id' => $linked, 'project_id' => $project, 'assignee_id' => 0]);
+        $this->assertSame(['linked.example'], array_column($domains->listAll(), 'name'));
+        $this->assertSame($project, (int) $domains->get($linked)['project_id']);
+
+        $this->assertTrue($this->call('deedDomainUpdate', ['domain_id' => $linked, 'project_id' => $writable, 'assignee_id' => 0]));
+        $this->assertSame($writable, (int) $domains->get($linked)['project_id']);
+    }
+
+    /** @dataProvider readOnlyRoles */
+    public function testRefreshIsRefusedWithoutWriteAccessToTheLinkedProject(?string $role): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $project = (int) $this->container['projectModel']->create(['name' => 'Read Only']);
+        $this->grant($project, $manager, $role);
+        $id = $this->container['deedDomainModel']->create('example.com', 1, $project);
+
+        // setUp's fetcher fails the test if a refused refresh runs a lookup.
+        $this->expectException(AccessDeniedException::class);
+        $this->call('deedDomainRefresh', ['domain_id' => $id]);
+    }
+
+    public function testRefreshNeedsWriteAccessToProjectsHoldingOpenRenewalTasks(): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $projects = $this->container['projectModel'];
+        $earlier = (int) $projects->create(['name' => 'Earlier']);
+        $current = (int) $projects->create(['name' => 'Current']);
+        $this->container['projectUserRoleModel']->addUser($current, $manager, Role::PROJECT_MEMBER);
+        $this->container['projectUserRoleModel']->addUser($earlier, $manager, Role::PROJECT_VIEWER);
+        $id = $this->container['deedDomainModel']->create('example.com', 1, $current);
+        $taskId = $this->container['taskCreationModel']->create(['title' => 'Renew example.com', 'project_id' => $earlier]);
+        $this->container['db']->getConnection()
+            ->prepare('INSERT INTO deed_renewals (domain_id, cycle_expires_at, task_id, thresholds_sent) VALUES (?, ?, ?, ?)')
+            ->execute([$id, strtotime('2030-01-01 UTC'), $taskId, '[]']);
+
+        try {
+            $this->call('deedDomainRefresh', ['domain_id' => $id]);
+            $this->fail('deedDomainRefresh ran with an open renewal task in a read-only project');
+        } catch (AccessDeniedException) {
+        }
+        $this->assertSame(1, (int) $this->container['db']->table('tasks')->eq('id', $taskId)->eq('is_active', 1)->count());
+        $this->assertSame(0, (int) $this->container['db']->table('comments')->count());
+    }
+
+    private function grant(int $projectId, int $userId, ?string $role): void
+    {
+        if ($role === 'Read Mostly') {
+            $this->assertNotFalse($this->container['projectRoleModel']->create($projectId, $role));
+        }
+        if ($role !== null) {
+            $this->container['projectUserRoleModel']->addUser($projectId, $userId, $role);
+        }
+    }
+
     public function testRefreshReturnsTheRowWithStatus(): void
     {
         $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_MANAGER];
@@ -211,6 +287,7 @@ final class ProcedureTest extends Base
             'https://rdap.verisign.com/com/v1/domain/missing.com' => 'not-found.txt',
         ]);
         $project = (int) $this->container['projectModel']->create(['name' => 'Renewals']);
+        $this->container['projectUserRoleModel']->addUser($project, 1, Role::PROJECT_MEMBER);
         $domains = $this->container['deedDomainModel'];
         $id = $domains->create('example.com', 1, $project);
         $missing = $domains->create('missing.com', 1);

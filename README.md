@@ -52,6 +52,11 @@ request at a time). For a large watchlist, or a quiet instance, add a daily cron
 Deed's JSON-RPC procedures require an authenticated app manager or administrator, using their Kanboard username
 and personal access token or password. Calls using the application token are refused.
 
+The procedures follow the Domains page's project rules. `project_id` must be a project where the caller is a
+project manager or member (any project for an administrator), and `assignee_id` must be able to hold a task there.
+`deedDomainRefresh` also needs that write access to the linked project and to every project still holding an open
+renewal task for the domain, and is refused otherwise.
+
 | Procedure | Params | Returns |
 |---|---|---|
 | `deedDomainList` | Optional `project_id` (`0` for all projects) | Watchlist rows |
