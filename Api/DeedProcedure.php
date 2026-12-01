@@ -59,7 +59,7 @@ final class DeedProcedure
             $domain = $this->container['db']->table('deed_domains')->eq('name', $name)->findOne();
         }
 
-        return $domain === null ? null : $this->container['deedDomainRecords']->detail($domain);
+        return $domain === null ? null : $this->container['deedDomainRecords']->detail($domain, $this->canViewProject());
     }
 
     public function deedDomainAdd(mixed $domains = null, mixed $project_id = 0, mixed $assignee_id = 0): array
@@ -117,7 +117,7 @@ final class DeedProcedure
             return null;
         }
 
-        $detail = $this->container['deedDomainRecords']->detail($domain);
+        $detail = $this->container['deedDomainRecords']->detail($domain, $this->canViewProject());
 
         return array_intersect_key($detail, array_flip([
             'id', 'name', 'registrar', 'expires_at', 'days_left', 'status',
@@ -189,6 +189,12 @@ final class DeedProcedure
         if ($invalidAssignment !== null) {
             throw new ResponseException('Invalid params', -32602);
         }
+    }
+
+    /** The detail page's rule for showing a renewal task: the caller can open tasks in its project. */
+    private function canViewProject(): \Closure
+    {
+        return fn (int $projectId): bool => $this->container['helper']->user->hasProjectAccess('TaskViewController', 'show', $projectId);
     }
 
     private function guard(): void

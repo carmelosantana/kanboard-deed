@@ -297,6 +297,30 @@ final class ProcedureTest extends Base
         $this->assertSame($id, $this->call('deedDomainRefresh', ['domain_id' => $id])['id']);
     }
 
+    public static function renewalProjectAccess(): iterable
+    {
+        yield 'manager outside the private project' => [Role::APP_MANAGER, null, false];
+        yield 'manager who is a viewer there' => [Role::APP_MANAGER, Role::PROJECT_VIEWER, true];
+        yield 'admin' => [Role::APP_ADMIN, null, true];
+    }
+
+    /** @dataProvider renewalProjectAccess */
+    public function testGetShowsTheRenewalTaskOnlyToCallersWhoCanViewItsProject(string $appRole, ?string $projectRole, bool $sees): void
+    {
+        $caller = (int) $this->container['userModel']->create(['username' => 'caller', 'role' => $appRole]);
+        $_SESSION['user'] = ['id' => $caller, 'role' => $appRole];
+        $private = (int) $this->container['projectModel']->create(['name' => 'Private renewals', 'is_private' => 1]);
+        $this->grant($private, $caller, $projectRole);
+        $id = $this->container['deedDomainModel']->create('example.com', 1, $private);
+        $taskId = $this->container['taskCreationModel']->create(['title' => 'Renew example.com', 'project_id' => $private]);
+        $this->container['db']->getConnection()
+            ->prepare('INSERT INTO deed_renewals (domain_id, cycle_expires_at, task_id, thresholds_sent) VALUES (?, ?, ?, ?)')
+            ->execute([$id, strtotime('2030-01-01 UTC'), $taskId, '[]']);
+
+        $this->assertSame($sees ? $taskId : null, $this->call('deedDomainGet', ['domain_id' => $id])['renewal_task_id']);
+        $this->assertSame($sees ? $taskId : null, $this->call('deedDomainGet', ['name' => 'example.com'])['renewal_task_id']);
+    }
+
     private function grant(int $projectId, int $userId, ?string $role): void
     {
         if ($role === 'Read Mostly') {

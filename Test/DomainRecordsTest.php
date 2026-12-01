@@ -152,12 +152,12 @@ class DomainRecordsTest extends Base
             'last_success_at' => self::NOW,
             'renewal_task_id' => (int) $taskId,
         ];
-        $this->assertSame($expected, $this->records->detail($domain));
+        $this->assertSame($expected, $this->records->detail($domain, static fn (): bool => true));
 
         $this->assertTrue($this->container['taskStatusModel']->close($taskId));
         $this->assertSame(
             array_replace($expected, ['statuses' => [], 'nameservers' => [], 'renewal_task_id' => null]),
-            $this->records->detail(array_replace($domain, ['statuses' => null, 'nameservers' => null]))
+            $this->records->detail(array_replace($domain, ['statuses' => null, 'nameservers' => null]), static fn (): bool => true)
         );
     }
 }
