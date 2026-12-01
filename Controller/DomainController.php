@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Deed\Controller;
 
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
+use Kanboard\Plugin\Deed\Model\BulkLimitException;
 use Kanboard\Plugin\Deed\Model\SnapshotModel;
 
 class DomainController extends BaseController
@@ -51,7 +52,12 @@ class DomainController extends BaseController
             $this->checkCSRFForm();
             $raw = $this->request->getRawValue('domains');
             $input = is_string($raw) ? $raw : '';
-            $result = $this->deedDomainModel->bulkAdd($input, $this->userSession->getId());
+            try {
+                $result = $this->deedDomainModel->bulkAdd($input, $this->userSession->getId());
+            } catch (BulkLimitException $exception) {
+                $this->renderPage('bulk', t('Bulk add'), ['result' => null, 'input' => $input, 'error' => $exception->reason()]);
+                return;
+            }
             if ($result['added'] !== [] || $result['existing'] !== []) {
                 $this->flash->setMessage(self::BULK_RESULT_FLASH, $result);
                 $this->redirectTo('bulk');

@@ -4,6 +4,7 @@
 
 - Added seven JSON-RPC procedures for the domain watchlist and RDAP lookups, available to app managers and administrators.
 - Remove now opens Kanboard's confirmation modal from the watchlist and the domain detail page.
+- Bulk add, on the page and through the API, takes at most 100 domains and 16 KB of text at a time, and adds them in one transaction.
 - Fixed clipped Change history numbers on phones.
 - Changed the second heading on the Deed settings page to a subheading.
 

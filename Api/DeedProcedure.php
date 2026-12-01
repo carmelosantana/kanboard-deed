@@ -5,6 +5,7 @@ namespace Kanboard\Plugin\Deed\Api;
 use InvalidArgumentException;
 use JsonRPC\Exception\AccessDeniedException;
 use JsonRPC\Exception\ResponseException;
+use Kanboard\Plugin\Deed\Model\BulkLimitException;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Model\LookupQuery;
@@ -81,12 +82,16 @@ final class DeedProcedure
 
         $this->checkAssignment(0, $project_id, $assignee_id);
 
-        return $this->container['deedDomainModel']->bulkAdd(
-            $domains,
-            $this->container['userSession']->getId(),
-            $project_id,
-            $assignee_id
-        );
+        try {
+            return $this->container['deedDomainModel']->bulkAdd(
+                $domains,
+                $this->container['userSession']->getId(),
+                $project_id,
+                $assignee_id
+            );
+        } catch (BulkLimitException $exception) {
+            throw new ResponseException('Invalid params', -32602, $exception, $exception->reason());
+        }
     }
 
     public function deedDomainRefresh(mixed $domain_id = null): ?array

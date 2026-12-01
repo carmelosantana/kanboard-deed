@@ -354,6 +354,32 @@ final class ProcedureTest extends Base
         }
     }
 
+    public function testAddRefusesOversizedInputWithAClearReason(): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $names = array_map(static fn (int $i): string => 'd'.$i.'.example', range(1, 101));
+
+        foreach ([
+            [['domains' => $names], 'Add at most 100 domains at a time.'],
+            [['domains' => implode(' ', $names)], 'Add at most 100 domains at a time.'],
+            [['domains' => 'a.com'.str_repeat(' ', 16380)], 'Domain input is limited to 16 KB.'],
+        ] as [$params, $reason]) {
+            try {
+                $this->call('deedDomainAdd', $params);
+                $this->fail('deedDomainAdd accepted oversized input');
+            } catch (ResponseException $exception) {
+                $this->assertSame(-32602, $exception->getCode());
+                $this->assertSame('Invalid params', $exception->getMessage());
+                $this->assertSame($reason, $exception->getData());
+            }
+        }
+        $this->assertSame([], $this->container['deedDomainModel']->listAll());
+
+        $added = $this->call('deedDomainAdd', ['domains' => array_slice($names, 0, 100)]);
+        $this->assertCount(100, $added['added']);
+    }
+
     private function assertInvalidParams(string $procedure, array $params): void
     {
         try {

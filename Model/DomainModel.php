@@ -11,6 +11,9 @@ use Throwable;
 
 final class DomainModel
 {
+    public const MAX_BULK_BYTES = 16384;
+    public const MAX_BULK_ENTRIES = 100;
+
     private readonly Closure $clock;
 
     public function __construct(private readonly PDO $pdo, ?Closure $clock = null)
@@ -61,15 +64,42 @@ final class DomainModel
         return $this->insert(self::normalise($input), $createdBy, $projectId, $assigneeId);
     }
 
+    /**
+     * Add every name in $input (split on commas and whitespace) in one transaction.
+     *
+     * @throws BulkLimitException when $input is over MAX_BULK_BYTES or holds over MAX_BULK_ENTRIES entries; nothing is added.
+     */
     public function bulkAdd(string $input, int $createdBy, int $projectId = 0, int $assigneeId = 0): array
     {
-        $result = ['added' => [], 'existing' => [], 'invalid' => []];
-        $seen = [];
-        $invalid = [];
+        if (strlen($input) > self::MAX_BULK_BYTES) {
+            throw new BulkLimitException('input_too_large');
+        }
         $entries = preg_split('/[,\s]+/u', $input, -1, PREG_SPLIT_NO_EMPTY);
         if ($entries === false) {
             $entries = preg_split('/[,\s]+/', $input, -1, PREG_SPLIT_NO_EMPTY);
         }
+        if (count($entries) > self::MAX_BULK_ENTRIES) {
+            throw new BulkLimitException('too_many_domains');
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $result = $this->addEntries($entries, $createdBy, $projectId, $assigneeId);
+            $this->pdo->commit();
+            return $result;
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function addEntries(array $entries, int $createdBy, int $projectId, int $assigneeId): array
+    {
+        $result = ['added' => [], 'existing' => [], 'invalid' => []];
+        $seen = [];
+        $invalid = [];
         foreach ($entries as $entry) {
             try {
                 $name = self::normalise($entry);
