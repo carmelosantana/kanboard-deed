@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.1 — unreleased
+## 1.1.1 — 2026-12-01
 
 The first 1.1 release. It carries 1.0.2's security fixes, and the API follows the same project rules.
 
