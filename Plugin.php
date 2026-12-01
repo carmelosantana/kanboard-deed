@@ -140,8 +140,17 @@ class Plugin extends Base
         ]);
         $this->hook->on('template:dashboard:sidebar', ['template' => 'Deed:nav/dashboard_sidebar']);
         $this->hook->on('template:header:dropdown', ['template' => 'Deed:nav/user_dropdown']);
-        $this->hook->on('template:layout:css', ['template' => 'plugins/Deed/Assets/css/deed.css']);
-        $this->hook->on('template:layout:js', ['template' => 'plugins/Deed/Assets/js/deed.js']);
+        $this->on('app.bootstrap', function (): void {
+            if ($this->router->getPlugin() === 'Deed' && in_array($this->router->getController(), [
+                'DomainController',
+                'LookupController',
+                'DeedSettingsController',
+                'ProjectDomainsController',
+            ], true)) {
+                $this->hook->on('template:layout:css', ['template' => 'plugins/Deed/Assets/css/deed.css']);
+                $this->hook->on('template:layout:js', ['template' => 'plugins/Deed/Assets/js/deed.js']);
+            }
+        });
         $this->hook->on('template:layout:top', [
             'template' => 'Deed:layout/webcron',
             'callable' => static function () use ($container): array {

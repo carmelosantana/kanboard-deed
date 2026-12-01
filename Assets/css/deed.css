@@ -13,7 +13,7 @@
 
 .deed-badge--amber,
 .deed-stale {
-    color: var(--kbx-warning, inherit);
+    color: var(--warning, inherit);
 }
 
 [data-slot="status"][data-state="ok"] {

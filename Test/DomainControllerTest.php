@@ -12,6 +12,7 @@ use Kanboard\Plugin\Deed\Client\HttpFetcher;
 use Kanboard\Plugin\Deed\Client\HttpResponse;
 use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
+use Symfony\Contracts\EventDispatcher\Event;
 use function Kanboard\Plugin\Deed\Schema\version_1;
 
 require_once 'tests/units/Base.php';
@@ -427,6 +428,7 @@ class DomainControllerTest extends Base
         $runner = new class($this->container) extends Runner {
             protected function executeMiddleware()
             {
+                $this->container['dispatcher']->dispatch(new Event(), 'app.bootstrap');
                 // The test session is already authenticated.
                 (new ApplicationAuthorizationMiddleware($this->container))->execute();
             }
