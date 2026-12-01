@@ -1,8 +1,11 @@
 # Changelog
 
-## 1.1.0 — unreleased
+## 1.1.1 — unreleased
+
+The first 1.1 release. It carries 1.0.2's security fixes, and the API follows the same project rules.
 
 - Added seven JSON-RPC procedures for the domain watchlist and RDAP lookups, available to app managers and administrators.
+  They apply the Domains page's project rules: linking and refreshing need a project manager or member role there.
 - Remove now opens Kanboard's confirmation modal from the watchlist and the domain detail page.
 - Bulk add, on the page and through the API, takes at most 100 domains and 16 KB of text at a time, and adds them in one transaction.
 - Fixed clipped Change history numbers on phones.
