@@ -2,6 +2,7 @@
 
 namespace Kanboard\Plugin\Deed\Test;
 
+use Dom\HTMLDocument;
 use Kanboard\Core\Controller\Runner;
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
@@ -207,10 +208,16 @@ class DomainControllerTest extends Base
 
         [, $list] = $this->dispatch('deed/domains', Role::APP_MANAGER);
         $badge = '<span class="deed-badge deed-badge--red">Not registered</span>';
-        $this->assertStringContainsString($badge, $list);
+        $document = HTMLDocument::createFromString($list, LIBXML_NOERROR);
+        $missingPill = $document->querySelector('table.deed-domains td span[data-slot="pill"][data-tone="error"].deed-badge.deed-badge--red > span[data-slot="status"][data-state="not_found"]');
+        $this->assertNotNull($missingPill);
+        $this->assertStringEndsWith('Not registered', trim($missingPill->textContent));
         $this->assertStringNotContainsString('>Not found<', $list);
         $escapedError = 'RDAP &quot;timeout&quot; &lt;details&gt;';
-        $this->assertStringContainsString('title="'.$escapedError.'">Error</span>', $list);
+        $errorStatus = $document->querySelector('table.deed-domains span[data-slot="status"][data-state="error"]');
+        $this->assertNotNull($errorStatus);
+        $this->assertSame('RDAP "timeout" <details>', $errorStatus->getAttribute('title'));
+        $this->assertStringContainsString('title="'.$escapedError.'"', $list);
         $this->assertSame(1, substr_count($list, 'Registrar data unavailable'));
 
         [, $detail] = $this->dispatch('deed/domains/show/'.$missing, Role::APP_MANAGER);
@@ -224,6 +231,22 @@ class DomainControllerTest extends Base
         $this->assertStringNotContainsString('Registrar data unavailable', $detail);
     }
 
+    public function testWatchlistIsAKitDataTable(): void
+    {
+        $this->container['deedDomainModel']->create(self::DOMAIN, 1);
+        [$status, $body] = $this->dispatch('deed/domains', Role::APP_MANAGER);
+        $this->assertSame(200, $status);
+
+        $document = HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $region = $document->querySelector('div[data-slot="data-table"] > div.table-wrap[tabindex="0"][role="region"][aria-label]');
+        $this->assertNotNull($region);
+        $this->assertNotSame('', trim($region->getAttribute('aria-label')));
+        $table = $region->querySelector('table.table.table-striped.deed-domains');
+        $this->assertNotNull($table);
+        $this->assertSame($region, $table->parentNode);
+        $this->assertSame(self::DOMAIN, trim($table->querySelector('tbody th[scope="row"]')->textContent));
+    }
+
     public function testTableMarksExpiryThresholdsAndStaleRecords(): void
     {
         $domains = $this->container['deedDomainModel'];
@@ -233,7 +256,15 @@ class DomainControllerTest extends Base
         );
         $now = strtotime('today UTC');
         $ids = [];
-        foreach ([7 => 'red.com', 8 => 'amber-low.com', 30 => 'amber-high.com', 31 => 'neutral.com'] as $days => $name) {
+        $fixtures = [
+            'expired.com' => [-1, 'Expired', '[data-tone="error"].deed-badge--red'],
+            'three.com' => [3, '3 days left', '[data-tone="error"].deed-badge--red'],
+            'red.com' => [7, '7 days left', '[data-tone="error"].deed-badge--red'],
+            'amber-low.com' => [8, '8 days left', '[data-tone="warning"].deed-badge--amber'],
+            'amber-high.com' => [30, '30 days left', '[data-tone="warning"].deed-badge--amber'],
+            'neutral.com' => [31, '31 days left', ':not([data-tone], .deed-badge--red, .deed-badge--amber)'],
+        ];
+        foreach ($fixtures as $name => [$days]) {
             $ids[$name] = $domains->create($name, 1);
             $success = $days === 7 ? $now - 4 * 86400 : time();
             $statement->execute([$now + $days * 86400, $success, time(), $ids[$name]]);
@@ -246,12 +277,81 @@ class DomainControllerTest extends Base
             'plugin' => 'Deed', 'domain_id' => $ids['red.com'],
         ]);
         $this->assertStringContainsString($link, $body);
-        $this->assertMatchesRegularExpression('~red\.com(?:(?!</tr>).)*deed-badge--red(?:(?!</tr>).)*deed-stale~s', $body);
-        foreach (['amber-low', 'amber-high'] as $name) {
-            $this->assertMatchesRegularExpression('~'.$name.'\.com(?:(?!</tr>).)*deed-badge--amber~s', $body);
+
+        $document = HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $rows = $document->querySelectorAll('table.deed-domains tbody tr');
+        $this->assertCount(count($fixtures), $rows);
+        foreach ($rows as $row) {
+            $name = trim($row->querySelector('th[scope="row"]')->textContent);
+            $this->assertArrayHasKey($name, $fixtures);
+            [, $label, $tone] = $fixtures[$name];
+            $pill = $row->querySelector('td:nth-child(3) span[data-slot="pill"].deed-badge'.$tone);
+            $this->assertNotNull($pill, $name);
+            $this->assertSame($label, trim($pill->textContent), $name);
+            if ($name === 'red.com') {
+                $stale = $row->querySelector('td:nth-child(6) span[data-slot="pill"][data-tone="warning"].deed-badge.deed-stale');
+                $this->assertNotNull($stale);
+                $this->assertSame('Stale', trim($stale->textContent));
+            }
+            unset($fixtures[$name]);
         }
-        $this->assertDoesNotMatchRegularExpression('~neutral\.com(?:(?!</tr>).)*deed-badge--(?:amber|red)~s', $body);
-        $this->assertSame(1, substr_count($body, 'deed-stale'));
+        $this->assertCount(1, $document->querySelectorAll('table.deed-domains .deed-stale'));
+    }
+
+    public function testStatusUsesTheStatusSlot(): void
+    {
+        $states = [
+            'ok' => ['●', 'OK'],
+            'not_found' => ['✕', 'Not registered'],
+            'unsupported' => ['▲', 'Unsupported'],
+            'error' => ['✕', 'Error'],
+            'pending' => ['⏱', 'Pending'],
+        ];
+        $domains = $this->container['deedDomainModel'];
+        $statement = $this->container['db']->getConnection()->prepare('UPDATE deed_domains SET status = ? WHERE id = ?');
+        foreach (array_keys($states) as $state) {
+            $statement->execute([$state, $domains->create(str_replace('_', '-', $state).'.example', 1)]);
+        }
+
+        [$status, $body] = $this->dispatch('deed/domains', Role::APP_MANAGER);
+        $this->assertSame(200, $status);
+        $document = HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $rows = $document->querySelectorAll('table.deed-domains tbody tr');
+        $this->assertCount(count($states), $rows);
+        foreach ($rows as $row) {
+            $slots = $row->querySelectorAll('td:nth-child(4) span[data-slot="status"][data-state]');
+            $this->assertCount(1, $slots);
+            $slot = $slots->item(0);
+            $state = $slot->getAttribute('data-state');
+            $this->assertArrayHasKey($state, $states);
+            $this->assertSame(str_replace('_', '-', $state).'.example', trim($row->querySelector('th')->textContent));
+            [$icon, $label] = $states[$state];
+            $decoration = $slot->querySelector('span[aria-hidden="true"]');
+            $this->assertNotNull($decoration, $state);
+            $this->assertSame($slot, $decoration->parentNode);
+            $this->assertSame($icon, trim($decoration->textContent));
+            $decoration->remove();
+            $this->assertSame($label, trim($slot->textContent));
+            unset($states[$state]);
+        }
+    }
+
+    public function testDeedStatesHaveTokenColours(): void
+    {
+        $css = file_get_contents(__DIR__.'/../Assets/css/deed.css');
+        foreach ([
+            'ok' => 'success',
+            'not_found' => 'destructive-text',
+            'unsupported' => 'muted-foreground',
+            'error' => 'destructive-text',
+        ] as $state => $token) {
+            $selector = preg_quote('[data-slot="status"][data-state="'.$state.'"]', '~');
+            $this->assertMatchesRegularExpression(
+                '~'.$selector.'\s*(?:,\s*[^{}]+)?\{[^}]*--ops-tone:\s*var\(--'.$token.',\s*[^;)]+~',
+                $css
+            );
+        }
+        $this->assertStringNotContainsString('[data-state="pending"]', $css);
     }
 
     private function allowRecordedRefresh(): void

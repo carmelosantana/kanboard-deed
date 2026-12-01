@@ -125,7 +125,11 @@ class Plugin extends Base
         $this->projectAccessMap->add('ProjectDomainsController', 'index', Role::PROJECT_VIEWER);
 
         $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
-            $controller === 'DeedSettingsController' && $plugin === 'Deed' ? ['settings'] : []
+            $plugin === 'Deed' ? match ($controller) {
+                'DeedSettingsController' => ['settings'],
+                'DomainController' => ['ops'],
+                default => [],
+            } : []
         );
         $this->hook->on('template:config:sidebar', ['template' => 'Deed:config/sidebar']);
         $this->hook->on('template:project:sidebar', [

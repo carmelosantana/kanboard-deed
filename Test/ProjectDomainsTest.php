@@ -2,6 +2,7 @@
 
 namespace Kanboard\Plugin\Deed\Test;
 
+use Dom\HTMLDocument;
 use Kanboard\Core\Security\Role;
 
 require_once __DIR__.'/DeedSettingsControllerTest.php';
@@ -28,6 +29,15 @@ class ProjectDomainsTest extends DeedPageTestCase
         $this->assertStringNotContainsString('other.example', $body);
         $this->assertStringNotContainsString('unlinked.example', $body);
         $this->assertStringNotContainsString('deed/domains/show/', $body);
+
+        $document = HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $region = $document->querySelector('div[data-slot="data-table"] > div.table-wrap[tabindex="0"][role="region"][aria-label]');
+        $this->assertNotNull($region);
+        $this->assertNotSame('', trim($region->getAttribute('aria-label')));
+        $table = $region->querySelector('table.table.table-striped.deed-domains');
+        $this->assertNotNull($table);
+        $this->assertSame($region, $table->parentNode);
+        $this->assertSame('member.example', trim($table->querySelector('tbody th[scope="row"]')->textContent));
     }
 
     /** @dataProvider applicationRoles */

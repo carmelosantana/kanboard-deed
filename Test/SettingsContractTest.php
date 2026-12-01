@@ -94,8 +94,9 @@ final class SettingsContractTest extends DeedPageTestCase
         $this->assertSame('Refresh bootstrap', trim($actionForm->querySelector('button[type="submit"]')->textContent));
     }
 
-    public function testKitModulesRequestSettingsOnlyForTheSettingsController(): void
+    public function testKitModulesMatchDeedControllers(): void
     {
+        $domainActions = ['index', 'add', 'bulk', 'refresh', 'show', 'dns', 'edit', 'confirm', 'remove'];
         foreach ([
             ['DeedSettingsController', 'index', 'Deed', ['settings']],
             ['DeedSettingsController', 'save', 'Deed', ['settings']],
@@ -103,6 +104,8 @@ final class SettingsContractTest extends DeedPageTestCase
             ['LookupController', 'index', 'Deed', []],
             ['DashboardController', 'show', '', []],
             ['DeedSettingsController', 'index', 'OtherPlugin', []],
+            ['DomainController', 'index', 'OtherPlugin', []],
+            ...array_map(static fn ($action) => ['DomainController', $action, 'Deed', ['ops']], $domainActions),
         ] as [$controller, $action, $plugin, $expected]) {
             $this->container['request'] = new Request(
                 $this->container,

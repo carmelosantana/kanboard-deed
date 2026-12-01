@@ -8,12 +8,25 @@
 }
 
 .deed-badge--red {
-    color: var(--destructive, var(--alert-color-error));
+    color: var(--destructive, var(--alert-color-error, inherit));
 }
 
 .deed-badge--amber,
 .deed-stale {
     color: var(--kbx-warning, inherit);
+}
+
+[data-slot="status"][data-state="ok"] {
+    --ops-tone: var(--success, #26734d);
+}
+
+[data-slot="status"][data-state="not_found"],
+[data-slot="status"][data-state="error"] {
+    --ops-tone: var(--destructive-text, #ad3030);
+}
+
+[data-slot="status"][data-state="unsupported"] {
+    --ops-tone: var(--muted-foreground, #555);
 }
 
 .deed-bulk-result {
