@@ -108,7 +108,11 @@ class DeedSettingsControllerTest extends DeedPageTestCase
         $headings = $document->querySelectorAll('h2');
         $this->assertCount(1, $headings);
         $this->assertSame('Deed settings', trim($headings->item(0)->textContent));
-        $this->assertSame('RDAP bootstrap', trim($document->querySelector('h3')?->textContent ?? ''));
+        $headings = $document->querySelectorAll('[data-slot="settings-page"] section header h3');
+        $this->assertSame(['Renewals', 'Refresh', 'RDAP bootstrap'], array_map(
+            static fn ($heading) => trim($heading->textContent),
+            iterator_to_array($headings)
+        ));
     }
 
     /**
@@ -170,8 +174,20 @@ class DeedSettingsControllerTest extends DeedPageTestCase
     /** @dataProvider invalidSettings */
     public function testInvalidSettingsAreRejectedWithoutSaving(string $field, mixed $value): void
     {
-        [$status] = $this->dispatch('deed/settings/save', Role::APP_ADMIN, [$field => $value] + self::VALUES);
+        [$status, $body] = $this->dispatch('deed/settings/save', Role::APP_ADMIN, [$field => $value] + self::VALUES);
         $this->assertSame(400, $status);
+        $document = \Dom\HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $form = $document->querySelector('form[data-settings-form]');
+        $this->assertNotNull($form);
+        $input = $form->querySelector('[name="'.$field.'"][aria-invalid="true"]');
+        $this->assertNotNull($input);
+        $row = $input->closest('[data-slot="setting"]');
+        $description = $row->querySelector('[data-part="desc"]');
+        $error = $row->querySelector('[data-part="error"]:not([hidden])');
+        $this->assertNotNull($error);
+        $this->assertNotSame('', trim($error->textContent));
+        $this->assertSame($description->id.' '.$error->id, $input->getAttribute('aria-describedby'));
+        $this->assertSame('1 field needs fixing', trim($form->querySelector('[data-part="state"]')->textContent));
         foreach (array_keys(self::VALUES) as $key) {
             $this->assertFalse($this->container['configModel']->exists($key));
         }
