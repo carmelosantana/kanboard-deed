@@ -10,6 +10,7 @@ use Kanboard\Plugin\Deed\Client\RdapClient;
 use Kanboard\Plugin\Deed\Console\RefreshCommand;
 use Kanboard\Plugin\Deed\Model\CacheModel;
 use Kanboard\Plugin\Deed\Model\DnsLookup;
+use Kanboard\Plugin\Deed\Model\DomainAssignment;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Model\RdapParser;
 use Kanboard\Plugin\Deed\Model\RefreshService;
@@ -24,6 +25,7 @@ class Plugin extends Base
     {
         $version = $this->getPluginVersion();
         $this->container['deedCache'] = static fn ($container) => new CacheModel($container['db']->getConnection());
+        $this->container['deedDomainAssignment'] = static fn ($container) => new DomainAssignment($container);
         $this->container['deedDomainModel'] = static fn ($container) => new DomainModel($container['db']->getConnection());
         $this->container['deedDnsLookup'] = static fn () => new DnsLookup();
         $this->container['deedHttp'] = static fn ($container) => new HttpFetcher(

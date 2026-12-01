@@ -124,10 +124,11 @@ class DomainController extends BaseController
             return;
         }
 
-        $projects = [0 => t('None')] + ($this->userSession->isAdmin()
-            ? $this->projectModel->getList(false, false)
-            : $this->projectUserRoleModel->getProjectsByUser($this->userSession->getId()));
-        $assignees = [0 => t('Unassigned')] + $this->userModel->getActiveUsersList();
+        $assignment = $this->deedDomainAssignment;
+        $userId = $this->userSession->getId();
+        $isAdmin = $this->userSession->isAdmin();
+        $projects = [0 => t('None')] + $assignment->projects($userId, $isAdmin);
+        $assignees = [0 => t('Unassigned')] + $assignment->assignees();
         $currentProjectId = (int) $domain['project_id'];
         $keepProject = !isset($projects[$currentProjectId]);
         $selection = [
@@ -140,20 +141,21 @@ class DomainController extends BaseController
             $selectedProject = $this->request->getRawValue('project_id');
             $projectId = $keepProject && $selectedProject === 'keep' ? $currentProjectId : $this->readId($selectedProject);
             $assigneeId = $this->readId($this->request->getRawValue('assignee_id'));
-            $validProject = $projectId !== null && (isset($projects[$projectId]) || ($keepProject && $selectedProject === 'keep'));
-            $validAssignee = $assigneeId !== null && isset($assignees[$assigneeId]);
+            $invalidAssignment = $projectId === null
+                ? 'project'
+                : $assignment->check($userId, $isAdmin, $currentProjectId, $projectId, $assigneeId ?? 0);
 
-            if ($validProject && $validAssignee) {
+            if ($invalidAssignment === null && $assigneeId !== null) {
                 $this->deedDomainModel->update((int) $domain['id'], $projectId, $assigneeId);
                 $this->redirectTo('show', ['domain_id' => $domain['id']]);
                 return;
             }
 
-            $error = $validProject ? t('Select an active assignee.') : t('Select an accessible project.');
-            if ($validProject) {
-                $selection['project_id'] = $selectedProject === 'keep' ? 'keep' : $projectId;
+            $error = $invalidAssignment === 'project' ? t('Select an accessible project.') : t('Select an active assignee.');
+            if ($invalidAssignment !== 'project') {
+                $selection['project_id'] = $keepProject && $projectId === $currentProjectId ? 'keep' : $projectId;
             }
-            if ($validAssignee) {
+            if ($assigneeId !== null && isset($assignees[$assigneeId])) {
                 $selection['assignee_id'] = $assigneeId;
             }
         }
