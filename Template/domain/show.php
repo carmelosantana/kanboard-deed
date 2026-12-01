@@ -114,14 +114,14 @@ $domainRoute = ['plugin' => 'Deed', 'domain_id' => $domain['id']];
     <?php if ($history === []): ?>
         <p><?= t('No registration history yet.') ?></p>
     <?php else: ?>
-        <ol>
+        <ol class="deed-history">
             <?php foreach ($history as $entry): ?>
                 <li>
                     <?= $this->dt->datetime($entry['observed_at']) ?>
                     <?php if ($entry['changes'] === []): ?>
                         <?= t('First observation') ?>
                     <?php else: ?>
-                        <table class="table-striped">
+                        <table class="table-striped table-scrolling">
                             <thead>
                                 <tr>
                                     <th scope="col"><?= t('Field') ?></th>

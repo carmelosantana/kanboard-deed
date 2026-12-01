@@ -80,11 +80,21 @@ class DomainDetailTest extends Base
         $this->assertStringContainsString('href="'.$taskUrl.'"', $body);
         $this->assertStringContainsString('Open &lt;renewal&gt;', $body);
         $this->assertStringNotContainsString('Closed renewal', $body);
+        $this->assertStringContainsString('<ol class="deed-history">', $body);
         $this->assertStringContainsString('New &lt;Registrar&gt;', $body);
         $this->assertStringContainsString('ns1.example.com', $body);
         $this->assertLessThan(strpos($body, 'ns1.example.com'), strpos($body, 'New &lt;Registrar&gt;'));
         $this->assertSame(1, substr_count($body, 'Unchanged Registrar'));
         $this->assertStringContainsString('/dns/'.$this->domainId, $body);
+    }
+
+    public function testHistoryNumbersHaveRoomOnPhones(): void
+    {
+        $css = file_get_contents(__DIR__.'/../Assets/css/deed.css');
+        $this->assertSame(1, preg_match('/(?:^|})\s*\.deed-history\s*\{([^}]+)\}/', $css, $rule));
+        $this->assertSame(1, preg_match('/(?:^|;)\s*padding-(?:inline-start|left)\s*:\s*(\d+(?:\.\d+)?)(?:em|rem)\s*(?:;|$)/', $rule[1], $padding));
+        $this->assertGreaterThanOrEqual(2, (float) $padding[1]);
+        $this->assertMatchesRegularExpression('/(?:^|;)\s*list-style-position\s*:\s*outside\s*(?:;|$)/', $rule[1]);
     }
 
     public function testDnsReturnsOnlyThePartialAndEscapesRecordValues(): void

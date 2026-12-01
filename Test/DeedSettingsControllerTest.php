@@ -103,6 +103,12 @@ class DeedSettingsControllerTest extends DeedPageTestCase
         $this->assertStringContainsString('>Deed</a>', $body);
         $this->assertStringContainsString('value="30,14,7"', $body);
         $this->assertStringContainsString('Refresh bootstrap', $body);
+
+        $document = \Dom\HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $headings = $document->querySelectorAll('h2');
+        $this->assertCount(1, $headings);
+        $this->assertSame('Deed settings', trim($headings->item(0)->textContent));
+        $this->assertSame('RDAP bootstrap', trim($document->querySelector('h3')?->textContent ?? ''));
     }
 
     /**

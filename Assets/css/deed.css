@@ -26,3 +26,8 @@
 .deed-domains button {
     white-space: nowrap;
 }
+
+.deed-history {
+    padding-inline-start: 2.5em;
+    list-style-position: outside;
+}

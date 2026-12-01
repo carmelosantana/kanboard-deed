@@ -25,8 +25,8 @@
     </div>
 </form>
 
-<div class="page-header">
-    <h2><?= t('RDAP bootstrap') ?></h2>
+<div>
+    <h3><?= t('RDAP bootstrap') ?></h3>
 </div>
 <form method="post" action="<?= $this->url->href('DeedSettingsController', 'refreshBootstrap', ['plugin' => 'Deed']) ?>">
     <?= $this->form->csrf() ?>
