@@ -35,10 +35,10 @@
                         <th scope="row"><?= $this->url->link($this->text->e($domain['name']), 'DomainController', 'show', ['plugin' => 'Deed', 'domain_id' => $domain['id']]) ?></th>
                         <td><?= $this->text->e($domain['registrar'] ?? '—') ?></td>
                         <td>
-                            <?php if ($domain['expiry'] === null): ?>
+                            <?php if ($domain['expires_at'] === null): ?>
                                 —
                             <?php else: ?>
-                                <?= gmdate('Y-m-d', $domain['expiry']) ?>
+                                <?= gmdate('Y-m-d', $domain['expires_at']) ?>
                                 <?php $days = $domain['days_left']; ?>
                                 <?php $badge = $days <= 7 ? ' deed-badge--red' : ($days <= 30 ? ' deed-badge--amber' : ''); ?>
                                 <span class="deed-badge<?= $badge ?>"><?= $this->text->e(match (true) {
@@ -61,7 +61,7 @@
                                 <div><?= t('Registrar data unavailable') ?></div>
                             <?php endif ?>
                         </td>
-                        <td><?= $this->text->e($projects[$domain['project_id']] ?? '—') ?></td>
+                        <td><?= $this->text->e($domain['project_name'] ?? '—') ?></td>
                         <td>
                             <?= $domain['last_checked_at'] === null
                                 ? t('Never')

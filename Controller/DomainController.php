@@ -4,7 +4,6 @@ namespace Kanboard\Plugin\Deed\Controller;
 
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
-use Kanboard\Plugin\Deed\Client\RdapClient;
 use Kanboard\Plugin\Deed\Model\SnapshotModel;
 
 class DomainController extends BaseController
@@ -266,22 +265,7 @@ class DomainController extends BaseController
 
     private function renderDomains(): void
     {
-        $domains = $this->deedDomainModel->listAll();
-        $projects = array_column(
-            $this->projectModel->getAllByIds(array_unique(array_filter(array_column($domains, 'project_id')))),
-            'name',
-            'id'
-        );
-        $today = intdiv(time(), 86400);
-        foreach ($domains as &$domain) {
-            $expiry = RdapClient::effectiveExpiry($domain['registry_expires_at'], $domain['registrar_expires_at']);
-            $domain['expiry'] = $expiry;
-            $domain['days_left'] = $expiry === null ? null : intdiv($expiry, 86400) - $today;
-            $domain['stale'] = $this->deedRefreshService->isStale($domain);
-        }
-        unset($domain);
-
-        $this->renderPage('index', t('Domains'), compact('domains', 'projects'));
+        $this->renderPage('index', t('Domains'), ['domains' => $this->deedDomainRecords->watchlistRows()]);
     }
 
     private function renderPage(string $template, string $title, array $params, int $status = 200): void

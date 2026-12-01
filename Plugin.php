@@ -12,6 +12,7 @@ use Kanboard\Plugin\Deed\Model\CacheModel;
 use Kanboard\Plugin\Deed\Model\DnsLookup;
 use Kanboard\Plugin\Deed\Model\DomainAssignment;
 use Kanboard\Plugin\Deed\Model\DomainModel;
+use Kanboard\Plugin\Deed\Model\DomainRecords;
 use Kanboard\Plugin\Deed\Model\RdapParser;
 use Kanboard\Plugin\Deed\Model\RefreshService;
 use Kanboard\Plugin\Deed\Model\RenewalService;
@@ -27,6 +28,12 @@ class Plugin extends Base
         $this->container['deedCache'] = static fn ($container) => new CacheModel($container['db']->getConnection());
         $this->container['deedDomainAssignment'] = static fn ($container) => new DomainAssignment($container);
         $this->container['deedDomainModel'] = static fn ($container) => new DomainModel($container['db']->getConnection());
+        $this->container['deedDomainRecords'] = static fn ($container) => new DomainRecords(
+            $container['deedDomainModel'],
+            $container['projectModel'],
+            $container['deedRefreshService'],
+            $container['deedRenewalService']
+        );
         $this->container['deedDnsLookup'] = static fn () => new DnsLookup();
         $this->container['deedHttp'] = static fn ($container) => new HttpFetcher(
             $version,
