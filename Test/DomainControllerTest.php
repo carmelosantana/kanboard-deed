@@ -129,6 +129,8 @@ class DomainControllerTest extends Base
             ['add', ['domain' => 'bad_name'], 'Enter a valid domain name.'],
             ['bulk', ['domains' => ' '], 'Enter at least one valid domain name.'],
             ['bulk', ['domains' => 'bad_name'], 'Enter at least one valid domain name.'],
+            ['bulk', ['domains' => str_repeat("x.example\n", 101)], 'Add at most 100 domains at a time.'],
+            ['bulk', ['domains' => 'a.com'.str_repeat(' ', 16380)], 'Domain input is limited to 16 KB.'],
         ] as [$action, $input, $message]) {
             [$status, $body, $location] = $this->dispatch('deed/domains/'.$action, Role::APP_MANAGER, $input);
             $this->assertSame(200, $status);

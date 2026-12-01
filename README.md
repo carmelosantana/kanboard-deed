@@ -52,11 +52,16 @@ request at a time). For a large watchlist, or a quiet instance, add a daily cron
 Deed's JSON-RPC procedures require an authenticated app manager or administrator, using their Kanboard username
 and personal access token or password. Calls using the application token are refused.
 
+The procedures follow the Domains page's project rules. `project_id` must be a project where the caller is a
+project manager or member (any project for an administrator), and `assignee_id` must be able to hold a task there.
+`deedDomainRefresh` also needs that write access to the linked project and to every project still holding an open
+renewal task for the domain, and is refused otherwise.
+
 | Procedure | Params | Returns |
 |---|---|---|
 | `deedDomainList` | Optional `project_id` (`0` for all projects) | Watchlist rows |
 | `deedDomainGet` | Exactly one of `domain_id` or `name` | Domain detail record, or `null` if the domain is absent |
-| `deedDomainAdd` | `domains` (a string or list of strings, split on commas, spaces or newlines), optional `project_id` and `assignee_id` | Bulk-add result with `added`, `existing` and `invalid` lists |
+| `deedDomainAdd` | `domains` (a string or list of strings, split on commas, spaces or newlines; at most 100 entries and 16 KB per call), optional `project_id` and `assignee_id` | Bulk-add result with `added`, `existing` and `invalid` lists |
 | `deedDomainRefresh` | `domain_id` | Refreshed watchlist row with status `ok`, `not_found`, `unsupported` or `error`, or `null` if the domain is absent |
 | `deedDomainUpdate` | `domain_id`, `project_id`, `assignee_id` | `true` on success. Uses the same project access and active assignee checks as the edit page |
 | `deedDomainRemove` | `domain_id` | `true` if removed, `false` if the domain is absent |

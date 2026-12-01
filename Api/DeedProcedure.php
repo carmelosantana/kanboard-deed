@@ -5,6 +5,7 @@ namespace Kanboard\Plugin\Deed\Api;
 use InvalidArgumentException;
 use JsonRPC\Exception\AccessDeniedException;
 use JsonRPC\Exception\ResponseException;
+use Kanboard\Plugin\Deed\Model\BulkLimitException;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Model\LookupQuery;
@@ -81,12 +82,16 @@ final class DeedProcedure
 
         $this->checkAssignment(0, $project_id, $assignee_id);
 
-        return $this->container['deedDomainModel']->bulkAdd(
-            $domains,
-            $this->container['userSession']->getId(),
-            $project_id,
-            $assignee_id
-        );
+        try {
+            return $this->container['deedDomainModel']->bulkAdd(
+                $domains,
+                $this->container['userSession']->getId(),
+                $project_id,
+                $assignee_id
+            );
+        } catch (BulkLimitException $exception) {
+            throw new ResponseException('Invalid params', -32602, $exception, $exception->reason());
+        }
     }
 
     public function deedDomainRefresh(mixed $domain_id = null): ?array
@@ -94,6 +99,17 @@ final class DeedProcedure
         $this->guard();
         if (!is_int($domain_id)) {
             throw new ResponseException('Invalid params', -32602);
+        }
+
+        $existing = $this->container['deedDomainModel']->get($domain_id);
+        if ($existing === null) {
+            return null;
+        }
+        // Same rule as the Refresh button: a refresh writes renewal tasks in the linked (or default) project
+        // and in every project still holding an open renewal task for the domain.
+        $userSession = $this->container['userSession'];
+        if (!$this->container['deedDomainAssignment']->canRefresh($existing, $userSession->getId(), $userSession->isAdmin())) {
+            throw new AccessDeniedException();
         }
 
         $domain = $this->container['deedRefreshService']->refresh($domain_id);

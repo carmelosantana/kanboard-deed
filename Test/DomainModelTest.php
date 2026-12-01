@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Deed\Test;
 
 use InvalidArgumentException;
+use Kanboard\Plugin\Deed\Model\BulkLimitException;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
@@ -93,6 +94,52 @@ class DomainModelTest extends Base
         $this->assertSame(11, (int) $domain['assignee_id']);
         $this->assertNull($this->domains->create('https://example.com', 4));
         $this->assertSame($domain, $this->domains->get($id));
+    }
+
+    public function testBulkAddRefusesMoreEntriesThanTheCapBeforeAnyInsert(): void
+    {
+        $names = array_map(static fn (int $i): string => 'd'.$i.'.example', range(1, DomainModel::MAX_BULK_ENTRIES + 1));
+
+        try {
+            $this->domains->bulkAdd(implode("\n", $names), 3);
+            $this->fail('bulkAdd accepted more entries than the cap');
+        } catch (BulkLimitException $exception) {
+            $this->assertSame('too_many_domains', $exception->getMessage());
+        }
+        $this->assertSame([], $this->domains->listAll());
+
+        // Invalid entries count too: the cap bounds the work and the echoed result, not just inserts.
+        $this->expectExceptionObject(new BulkLimitException('too_many_domains'));
+        $this->domains->bulkAdd(str_repeat('bad_name ', DomainModel::MAX_BULK_ENTRIES + 1), 3);
+    }
+
+    public function testBulkAddRefusesInputOverTheByteCapBeforeAnyInsert(): void
+    {
+        $input = 'a.com'.str_repeat(' ', DomainModel::MAX_BULK_BYTES - 5).'b';
+        $this->assertSame(DomainModel::MAX_BULK_BYTES + 1, strlen($input));
+
+        try {
+            $this->domains->bulkAdd($input, 3);
+            $this->fail('bulkAdd accepted input over the byte cap');
+        } catch (BulkLimitException $exception) {
+            $this->assertSame('input_too_large', $exception->getMessage());
+        }
+        $this->assertSame([], $this->domains->listAll());
+    }
+
+    public function testBulkAddAcceptsInputExactlyAtBothCaps(): void
+    {
+        $this->assertSame(16384, DomainModel::MAX_BULK_BYTES);
+        $this->assertSame(100, DomainModel::MAX_BULK_ENTRIES);
+        $names = array_map(static fn (int $i): string => 'd'.$i.'.example', range(1, DomainModel::MAX_BULK_ENTRIES));
+        $input = implode("\n", $names);
+        $input .= str_repeat(' ', DomainModel::MAX_BULK_BYTES - strlen($input));
+        $this->assertSame(DomainModel::MAX_BULK_BYTES, strlen($input));
+
+        $result = $this->domains->bulkAdd($input, 3);
+
+        $this->assertSame($names, $result['added']);
+        $this->assertCount(DomainModel::MAX_BULK_ENTRIES, $this->domains->listAll());
     }
 
     public function testBulkAddReportsEachNameOnce(): void

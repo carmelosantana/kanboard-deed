@@ -98,10 +98,13 @@ final class ProcedureTest extends Base
         $allowed = (int) $projects->create(['name' => 'Renewals'], 1, true);
         $hidden = (int) $projects->create(['name' => 'Private', 'is_private' => 1]);
         $this->container['projectUserRoleModel']->addUser($allowed, $manager, Role::PROJECT_MEMBER);
+        $outsider = (int) $users->create(['username' => 'outsider']);
+        $this->container['projectUserRoleModel']->addUser($allowed, $assignee, Role::PROJECT_MEMBER);
         $domains = $this->container['deedDomainModel'];
 
         foreach ([
             [],
+            ['domains' => 'example.com', 'project_id' => $allowed, 'assignee_id' => $outsider],
             ['domains' => ''],
             ['domains' => " ,\n"],
             ['domains' => []],
@@ -163,6 +166,8 @@ final class ProcedureTest extends Base
         $allowed = (int) $projects->create(['name' => 'Renewals'], 1, true);
         $hidden = (int) $projects->create(['name' => 'Private', 'is_private' => 1]);
         $this->container['projectUserRoleModel']->addUser($allowed, $manager, Role::PROJECT_MEMBER);
+        $this->container['projectUserRoleModel']->addUser($allowed, $assignee, Role::PROJECT_MEMBER);
+        $outsider = (int) $users->create(['username' => 'outsider']);
         $domains = $this->container['deedDomainModel'];
         $id = $domains->create('example.com', $manager);
         $alreadyHidden = $domains->create('example.org', 1, $hidden);
@@ -177,6 +182,8 @@ final class ProcedureTest extends Base
         foreach ([
             ['domain_id' => $id, 'project_id' => $hidden, 'assignee_id' => 0],
             ['domain_id' => $id, 'project_id' => 0, 'assignee_id' => $disabled],
+            ['domain_id' => $id, 'project_id' => $allowed, 'assignee_id' => $outsider],
+            ['domain_id' => $alreadyHidden, 'project_id' => $hidden, 'assignee_id' => 0],
             ['domain_id' => (string) $id, 'project_id' => 0, 'assignee_id' => 0],
             ['domain_id' => $id, 'project_id' => '0', 'assignee_id' => 0],
             ['domain_id' => $id, 'project_id' => 0, 'assignee_id' => '0'],
@@ -189,12 +196,115 @@ final class ProcedureTest extends Base
             $this->assertSame($updated, $domains->get($id));
         }
 
-        $this->assertTrue($this->call('deedDomainUpdate', [
-            'domain_id' => $alreadyHidden, 'project_id' => $hidden, 'assignee_id' => $assignee,
-        ]));
-        $kept = $domains->get($alreadyHidden);
-        $this->assertSame($hidden, (int) $kept['project_id']);
-        $this->assertSame($assignee, (int) $kept['assignee_id']);
+        // Keeping a project the manager cannot write to is refused, as on the edit page (1.0.2).
+        $this->assertSame($hidden, (int) $domains->get($alreadyHidden)['project_id']);
+        $this->assertSame(0, (int) $domains->get($alreadyHidden)['assignee_id']);
+    }
+
+    public static function readOnlyRoles(): iterable
+    {
+        yield 'viewer' => [Role::PROJECT_VIEWER];
+        yield 'custom role' => ['Read Mostly'];
+        yield 'not a member' => [null];
+    }
+
+    /** @dataProvider readOnlyRoles */
+    public function testAddAndUpdateRefuseProjectsTheManagerCannotWriteTo(?string $role): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $project = (int) $this->container['projectModel']->create(['name' => 'Read Only']);
+        $writable = (int) $this->container['projectModel']->create(['name' => 'Writable']);
+        $this->grant($project, $manager, $role);
+        $this->container['projectUserRoleModel']->addUser($writable, $manager, Role::PROJECT_MEMBER);
+        $domains = $this->container['deedDomainModel'];
+        $linked = $domains->create('linked.example', 1, $project);
+
+        $this->assertInvalidParams('deedDomainAdd', ['domains' => 'example.com', 'project_id' => $project]);
+        $this->assertInvalidParams('deedDomainUpdate', ['domain_id' => $linked, 'project_id' => $project, 'assignee_id' => 0]);
+        $this->assertSame(['linked.example'], array_column($domains->listAll(), 'name'));
+        $this->assertSame($project, (int) $domains->get($linked)['project_id']);
+
+        $this->assertTrue($this->call('deedDomainUpdate', ['domain_id' => $linked, 'project_id' => $writable, 'assignee_id' => 0]));
+        $this->assertSame($writable, (int) $domains->get($linked)['project_id']);
+    }
+
+    /** @dataProvider readOnlyRoles */
+    public function testRefreshIsRefusedWithoutWriteAccessToTheLinkedProject(?string $role): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $project = (int) $this->container['projectModel']->create(['name' => 'Read Only']);
+        $this->grant($project, $manager, $role);
+        $id = $this->container['deedDomainModel']->create('example.com', 1, $project);
+
+        // setUp's fetcher fails the test if a refused refresh runs a lookup.
+        $this->expectException(AccessDeniedException::class);
+        $this->call('deedDomainRefresh', ['domain_id' => $id]);
+    }
+
+    public function testRefreshNeedsWriteAccessToProjectsHoldingOpenRenewalTasks(): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $projects = $this->container['projectModel'];
+        $earlier = (int) $projects->create(['name' => 'Earlier']);
+        $current = (int) $projects->create(['name' => 'Current']);
+        $this->container['projectUserRoleModel']->addUser($current, $manager, Role::PROJECT_MEMBER);
+        $this->container['projectUserRoleModel']->addUser($earlier, $manager, Role::PROJECT_VIEWER);
+        $id = $this->container['deedDomainModel']->create('example.com', 1, $current);
+        $taskId = $this->container['taskCreationModel']->create(['title' => 'Renew example.com', 'project_id' => $earlier]);
+        $this->container['db']->getConnection()
+            ->prepare('INSERT INTO deed_renewals (domain_id, cycle_expires_at, task_id, thresholds_sent) VALUES (?, ?, ?, ?)')
+            ->execute([$id, strtotime('2030-01-01 UTC'), $taskId, '[]']);
+
+        try {
+            $this->call('deedDomainRefresh', ['domain_id' => $id]);
+            $this->fail('deedDomainRefresh ran with an open renewal task in a read-only project');
+        } catch (AccessDeniedException) {
+        }
+        $this->assertSame(1, (int) $this->container['db']->table('tasks')->eq('id', $taskId)->eq('is_active', 1)->count());
+        $this->assertSame(0, (int) $this->container['db']->table('comments')->count());
+    }
+
+    public function testRefreshOfAnUnlinkedDomainNeedsWriteAccessToTheDefaultProject(): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $default = (int) $this->container['projectModel']->create(['name' => 'Default']);
+        $this->container['projectUserRoleModel']->addUser($default, $manager, Role::PROJECT_VIEWER);
+        $this->container['configModel']->save(['deed_default_project_id' => $default]);
+        $id = $this->container['deedDomainModel']->create('example.com', 1);
+
+        $this->expectException(AccessDeniedException::class);
+        $this->call('deedDomainRefresh', ['domain_id' => $id]);
+    }
+
+    public function testAnAdminMayKeepAndRefreshAProjectTheyAreNotAMemberOf(): void
+    {
+        $admin = (int) $this->container['userModel']->create(['username' => 'boss', 'role' => Role::APP_ADMIN]);
+        $_SESSION['user'] = ['id' => $admin, 'role' => Role::APP_ADMIN];
+        $project = (int) $this->container['projectModel']->create(['name' => 'Elsewhere']);
+        $domains = $this->container['deedDomainModel'];
+        $deleted = (int) $this->container['projectModel']->create(['name' => 'Gone']);
+        $kept = $domains->create('example.org', 1, $deleted);
+        $this->container['projectModel']->remove($deleted);
+        $this->assertTrue($this->call('deedDomainUpdate', ['domain_id' => $kept, 'project_id' => $deleted, 'assignee_id' => 0]));
+        $id = $domains->create('example.com', 1, $project);
+        $fetcher = $this->createMock(HttpFetcher::class);
+        $fetcher->method('fetch')->willReturn(new HttpResponse(500, ''));
+        $this->container['deedHttp'] = $fetcher;
+        $this->assertSame($id, $this->call('deedDomainRefresh', ['domain_id' => $id])['id']);
+    }
+
+    private function grant(int $projectId, int $userId, ?string $role): void
+    {
+        if ($role === 'Read Mostly') {
+            $this->assertNotFalse($this->container['projectRoleModel']->create($projectId, $role));
+        }
+        if ($role !== null) {
+            $this->container['projectUserRoleModel']->addUser($projectId, $userId, $role);
+        }
     }
 
     public function testRefreshReturnsTheRowWithStatus(): void
@@ -207,6 +317,7 @@ final class ProcedureTest extends Base
             'https://rdap.verisign.com/com/v1/domain/missing.com' => 'not-found.txt',
         ]);
         $project = (int) $this->container['projectModel']->create(['name' => 'Renewals']);
+        $this->container['projectUserRoleModel']->addUser($project, 1, Role::PROJECT_MEMBER);
         $domains = $this->container['deedDomainModel'];
         $id = $domains->create('example.com', 1, $project);
         $missing = $domains->create('missing.com', 1);
@@ -352,6 +463,32 @@ final class ProcedureTest extends Base
                 $this->assertInstanceOf(AccessDeniedException::class, $exception, $procedure);
             }
         }
+    }
+
+    public function testAddRefusesOversizedInputWithAClearReason(): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $names = array_map(static fn (int $i): string => 'd'.$i.'.example', range(1, 101));
+
+        foreach ([
+            [['domains' => $names], 'Add at most 100 domains at a time.'],
+            [['domains' => implode(' ', $names)], 'Add at most 100 domains at a time.'],
+            [['domains' => 'a.com'.str_repeat(' ', 16380)], 'Domain input is limited to 16 KB.'],
+        ] as [$params, $reason]) {
+            try {
+                $this->call('deedDomainAdd', $params);
+                $this->fail('deedDomainAdd accepted oversized input');
+            } catch (ResponseException $exception) {
+                $this->assertSame(-32602, $exception->getCode());
+                $this->assertSame('Invalid params', $exception->getMessage());
+                $this->assertSame($reason, $exception->getData());
+            }
+        }
+        $this->assertSame([], $this->container['deedDomainModel']->listAll());
+
+        $added = $this->call('deedDomainAdd', ['domains' => array_slice($names, 0, 100)]);
+        $this->assertCount(100, $added['added']);
     }
 
     private function assertInvalidParams(string $procedure, array $params): void

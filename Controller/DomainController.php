@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Deed\Controller;
 
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
+use Kanboard\Plugin\Deed\Model\BulkLimitException;
 use Kanboard\Plugin\Deed\Model\SnapshotModel;
 
 class DomainController extends BaseController
@@ -51,7 +52,12 @@ class DomainController extends BaseController
             $this->checkCSRFForm();
             $raw = $this->request->getRawValue('domains');
             $input = is_string($raw) ? $raw : '';
-            $result = $this->deedDomainModel->bulkAdd($input, $this->userSession->getId());
+            try {
+                $result = $this->deedDomainModel->bulkAdd($input, $this->userSession->getId());
+            } catch (BulkLimitException $exception) {
+                $this->renderPage('bulk', t('Bulk add'), ['result' => null, 'input' => $input, 'error' => $exception->reason()]);
+                return;
+            }
             if ($result['added'] !== [] || $result['existing'] !== []) {
                 $this->flash->setMessage(self::BULK_RESULT_FLASH, $result);
                 $this->redirectTo('bulk');
@@ -76,6 +82,14 @@ class DomainController extends BaseController
         $id = $this->readId($this->request->getRawValue('domain_id'));
         if ($id === null || $id < 1) {
             $this->response->text(t('Domain not found.'), 404);
+            return;
+        }
+
+        // A refresh evaluates the renewal, which creates, comments on and closes tasks in the linked project
+        // (or the default one): do not let a user without write access there trigger that.
+        $domain = $this->deedDomainModel->get($id);
+        if ($domain !== null && !$this->deedDomainAssignment->canRefresh($domain, $this->userSession->getId(), $this->userSession->isAdmin())) {
+            $this->response->text(t('You cannot refresh a domain whose project you cannot write to.'), 403);
             return;
         }
 
@@ -150,7 +164,11 @@ class DomainController extends BaseController
                 return;
             }
 
-            $error = $invalidAssignment === 'project' ? t('Select an accessible project.') : t('Select an active assignee.');
+            $error = match ($invalidAssignment) {
+                'project' => t('Select an accessible project.'),
+                'member' => t('Select an assignee who is a member of that project.'),
+                default => t('Select an active assignee.'),
+            };
             if ($invalidAssignment !== 'project') {
                 $selection['project_id'] = $keepProject && $projectId === $currentProjectId ? 'keep' : $projectId;
             }
