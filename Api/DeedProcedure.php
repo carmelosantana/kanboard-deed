@@ -7,6 +7,7 @@ use JsonRPC\Exception\AccessDeniedException;
 use JsonRPC\Exception\ResponseException;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Deed\Model\DomainModel;
+use Kanboard\Plugin\Deed\Model\LookupQuery;
 use Pimple\Container;
 
 // JSON null is an invalid selector, so omission needs a distinct default.
@@ -88,10 +89,24 @@ final class DeedProcedure
         );
     }
 
-    public function deedDomainRefresh(mixed $domain_id = null): never
+    public function deedDomainRefresh(mixed $domain_id = null): ?array
     {
         $this->guard();
-        throw new ResponseException('Not implemented', -32601);
+        if (!is_int($domain_id)) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+
+        $domain = $this->container['deedRefreshService']->refresh($domain_id);
+        if ($domain === null) {
+            return null;
+        }
+
+        $detail = $this->container['deedDomainRecords']->detail($domain);
+
+        return array_intersect_key($detail, array_flip([
+            'id', 'name', 'registrar', 'expires_at', 'days_left', 'status',
+            'project_id', 'project_name', 'assignee_id', 'last_checked_at', 'stale',
+        ]));
     }
 
     public function deedDomainUpdate(mixed $domain_id = null, mixed $project_id = null, mixed $assignee_id = null): bool
@@ -122,10 +137,27 @@ final class DeedProcedure
         return $this->container['deedDomainModel']->remove($domain_id);
     }
 
-    public function deedLookup(mixed $query = null): never
+    public function deedLookup(mixed $query = null): array
     {
         $this->guard();
-        throw new ResponseException('Not implemented', -32601);
+        if (!is_string($query)) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+
+        try {
+            [$type, $value] = LookupQuery::classify(trim($query));
+        } catch (InvalidArgumentException) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+
+        $rdap = $this->container['deedRdap'];
+        $record = match ($type) {
+            'domain' => $rdap->lookupDomain($value),
+            'network' => $rdap->lookupIp($value),
+            'autnum' => $rdap->lookupAsn($value),
+        };
+
+        return ['type' => $type, 'value' => $value, 'record' => $record];
     }
 
     private function checkAssignment(int $currentProjectId, int $projectId, int $assigneeId): void

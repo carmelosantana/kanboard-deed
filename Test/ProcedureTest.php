@@ -7,6 +7,7 @@ use JsonRPC\Exception\ResponseException;
 use JsonRPC\Server;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Deed\Client\HttpFetcher;
+use Kanboard\Plugin\Deed\Client\HttpResponse;
 use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use function Kanboard\Plugin\Deed\Schema\version_1;
@@ -196,6 +197,96 @@ final class ProcedureTest extends Base
         $this->assertSame($assignee, (int) $kept['assignee_id']);
     }
 
+    public function testRefreshReturnsTheRowWithStatus(): void
+    {
+        $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_MANAGER];
+        $this->allowFixtures([
+            'https://data.iana.org/rdap/dns.json' => 'iana-dns.json',
+            'https://rdap.verisign.com/com/v1/domain/example.com' => 'verisign-com.json',
+            'https://cart-before.porkbun.horse/rdap/domain/MADEINNEWBURGH.COM' => 'porkbun-referral.json',
+            'https://rdap.verisign.com/com/v1/domain/missing.com' => 'not-found.txt',
+        ]);
+        $project = (int) $this->container['projectModel']->create(['name' => 'Renewals']);
+        $domains = $this->container['deedDomainModel'];
+        $id = $domains->create('example.com', 1, $project);
+        $missing = $domains->create('missing.com', 1);
+
+        $row = $this->call('deedDomainRefresh', ['domain_id' => $id]);
+        $this->assertIsInt($row['last_checked_at']);
+        $expiry = strtotime('2027-07-31T15:43:47Z');
+        $this->assertSame(array_replace($this->pendingRow($id, 'example.com', $project, 'Renewals'), [
+            'registrar' => 'Porkbun LLC',
+            'expires_at' => $expiry,
+            'days_left' => intdiv($expiry, 86400) - intdiv($row['last_checked_at'], 86400),
+            'status' => 'ok',
+            'last_checked_at' => $domains->get($id)['last_checked_at'],
+        ]), $row);
+
+        $notFound = $this->call('deedDomainRefresh', ['domain_id' => $missing]);
+        $this->assertSame(array_replace($this->pendingRow($missing, 'missing.com'), [
+            'status' => 'not_found',
+            'last_checked_at' => $domains->get($missing)['last_checked_at'],
+        ]), $notFound);
+        $this->assertNull($this->call('deedDomainRefresh', ['domain_id' => $missing + 1]));
+        $this->assertInvalidParams('deedDomainRefresh', []);
+        $this->assertInvalidParams('deedDomainRefresh', ['domain_id' => (string) $id]);
+    }
+
+    public function testRefreshGoesThroughRefreshService(): void
+    {
+        $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_MANAGER];
+        $id = $this->container['deedDomainModel']->create('example.com', 1);
+        $service = $this->getMockBuilder(\stdClass::class)->addMethods(['refresh'])->getMock();
+        $service->expects($this->once())->method('refresh')->with($id)->willReturn(null);
+        $this->container['deedRefreshService'] = $service;
+
+        $this->assertNull($this->call('deedDomainRefresh', ['domain_id' => $id]));
+    }
+
+    public function testLookupClassifiesLikeThePage(): void
+    {
+        $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_MANAGER];
+        $this->allowFixtures([
+            'https://data.iana.org/rdap/dns.json' => 'iana-dns.json',
+            'https://rdap.verisign.com/com/v1/domain/example.com' => 'verisign-com.json',
+            'https://cart-before.porkbun.horse/rdap/domain/MADEINNEWBURGH.COM' => 'porkbun-referral.json',
+            'https://data.iana.org/rdap/ipv4.json' => 'iana-ipv4.json',
+            'https://rdap.arin.net/registry/ip/192.0.2.1' => 'ip-arin.json',
+            'https://data.iana.org/rdap/ipv6.json' => 'iana-ipv6.json',
+            'https://rdap.apnic.net/ip/2001:db8::1' => 'not-found.txt',
+            'https://data.iana.org/rdap/asn.json' => 'iana-asn.json',
+            'https://rdap.arin.net/registry/autnum/15169' => 'autnum-arin.json',
+        ]);
+
+        $domain = $this->call('deedLookup', ['query' => 'example.com']);
+        $this->assertSame(['type', 'value', 'record'], array_keys($domain));
+        $this->assertSame('domain', $domain['type']);
+        $this->assertSame('example.com', $domain['value']);
+        $this->assertSame('Porkbun LLC', $domain['record']['registrar']);
+        $this->assertSame($domain, $this->call('deedLookup', ['query' => ' Example.COM. ']));
+
+        $ipv4 = $this->call('deedLookup', ['query' => '192.0.2.1']);
+        $this->assertSame('network', $ipv4['type']);
+        $this->assertSame('192.0.2.1', $ipv4['value']);
+        $this->assertSame('NET-8-8-8-0-2', $ipv4['record']['handle']);
+        $this->assertSame([
+            'type' => 'network',
+            'value' => '2001:db8::1',
+            'record' => ['status' => 'not_found', 'rdap_url' => 'https://rdap.apnic.net/ip/2001:db8::1'],
+        ], $this->call('deedLookup', ['query' => '2001:db8::1']));
+
+        $asn = $this->call('deedLookup', ['query' => 'AS15169']);
+        $this->assertSame('autnum', $asn['type']);
+        $this->assertSame('AS15169', $asn['value']);
+        $this->assertSame('AS15169', $asn['record']['handle']);
+        $this->assertSame($asn, $this->call('deedLookup', ['query' => '15169']));
+
+        foreach (['bad_name', 'bücher.example', 15169] as $invalidQuery) {
+            $this->assertInvalidParams('deedLookup', ['query' => $invalidQuery]);
+        }
+        $this->assertInvalidParams('deedLookup', []);
+    }
+
     public function testRemoveReturnsWhetherARowWent(): void
     {
         $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_MANAGER];
@@ -271,6 +362,23 @@ final class ProcedureTest extends Base
         } catch (ResponseException $exception) {
             $this->assertSame(-32602, $exception->getCode());
         }
+    }
+
+    private function allowFixtures(array $fixtures): void
+    {
+        $fetcher = $this->createMock(HttpFetcher::class);
+        $fetcher->expects($this->exactly(count($fixtures)))->method('fetch')
+            ->willReturnCallback(function (string $url) use (&$fixtures): HttpResponse {
+                $this->assertArrayHasKey($url, $fixtures);
+                $fixture = $fixtures[$url];
+                unset($fixtures[$url]);
+
+                return new HttpResponse(
+                    $fixture === 'not-found.txt' ? 404 : 200,
+                    file_get_contents(__DIR__.'/fixtures/'.$fixture)
+                );
+            });
+        $this->container['deedHttp'] = $fetcher;
     }
 
     private function call(string $procedure, array $params = []): mixed
