@@ -267,6 +267,36 @@ final class ProcedureTest extends Base
         $this->assertSame(0, (int) $this->container['db']->table('comments')->count());
     }
 
+    public function testRefreshOfAnUnlinkedDomainNeedsWriteAccessToTheDefaultProject(): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $default = (int) $this->container['projectModel']->create(['name' => 'Default']);
+        $this->container['projectUserRoleModel']->addUser($default, $manager, Role::PROJECT_VIEWER);
+        $this->container['configModel']->save(['deed_default_project_id' => $default]);
+        $id = $this->container['deedDomainModel']->create('example.com', 1);
+
+        $this->expectException(AccessDeniedException::class);
+        $this->call('deedDomainRefresh', ['domain_id' => $id]);
+    }
+
+    public function testAnAdminMayKeepAndRefreshAProjectTheyAreNotAMemberOf(): void
+    {
+        $admin = (int) $this->container['userModel']->create(['username' => 'boss', 'role' => Role::APP_ADMIN]);
+        $_SESSION['user'] = ['id' => $admin, 'role' => Role::APP_ADMIN];
+        $project = (int) $this->container['projectModel']->create(['name' => 'Elsewhere']);
+        $domains = $this->container['deedDomainModel'];
+        $deleted = (int) $this->container['projectModel']->create(['name' => 'Gone']);
+        $kept = $domains->create('example.org', 1, $deleted);
+        $this->container['projectModel']->remove($deleted);
+        $this->assertTrue($this->call('deedDomainUpdate', ['domain_id' => $kept, 'project_id' => $deleted, 'assignee_id' => 0]));
+        $id = $domains->create('example.com', 1, $project);
+        $fetcher = $this->createMock(HttpFetcher::class);
+        $fetcher->method('fetch')->willReturn(new HttpResponse(500, ''));
+        $this->container['deedHttp'] = $fetcher;
+        $this->assertSame($id, $this->call('deedDomainRefresh', ['domain_id' => $id])['id']);
+    }
+
     private function grant(int $projectId, int $userId, ?string $role): void
     {
         if ($role === 'Read Mostly') {

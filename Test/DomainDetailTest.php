@@ -280,6 +280,55 @@ class DomainDetailTest extends Base
         }
     }
 
+    public static function defaultProjectAccess(): iterable
+    {
+        yield 'viewer of the default project' => [Role::PROJECT_VIEWER, 403];
+        yield 'member of the default project' => [Role::PROJECT_MEMBER, 303];
+    }
+
+    /** @dataProvider defaultProjectAccess */
+    public function testRefreshOfAnUnlinkedDomainNeedsWriteAccessToTheDefaultProject(string $role, int $expected): void
+    {
+        $default = $this->container['projectModel']->create(['name' => 'Default Project']);
+        $this->container['projectUserRoleModel']->addUser($default, 1, $role);
+        $this->container['configModel']->save(['deed_default_project_id' => $default]);
+        $this->container['db']->getConnection()->prepare('UPDATE deed_domains SET registry_expires_at = ? WHERE id = ?')
+            ->execute([time() + 5 * 86400, $this->domainId]);
+        if ($expected === 303) {
+            $this->failingRegistry();
+        }
+
+        $this->assertSame($expected, $this->dispatch('refresh', ['domain_id' => (string) $this->domainId])[0]);
+        if ($expected === 403) {
+            $this->assertSame(0, (int) $this->container['db']->table('tasks')->eq('project_id', $default)->count());
+        }
+    }
+
+    public function testAnAdminMayKeepAndRefreshAProjectTheyAreNotAMemberOf(): void
+    {
+        // An admin's list holds every project, so "keep" is offered only for a deleted one.
+        $deleted = $this->container['projectModel']->create(['name' => 'Gone']);
+        $this->container['deedDomainModel']->update($this->domainId, $deleted, 0);
+        $this->container['projectModel']->remove($deleted);
+        $this->assertSame(303, $this->dispatch('edit', ['project_id' => 'keep', 'assignee_id' => 0], Role::APP_ADMIN)[0]);
+        $this->assertSame((int) $deleted, (int) $this->container['deedDomainModel']->get($this->domainId)['project_id']);
+
+        $project = $this->container['projectModel']->create(['name' => 'Elsewhere']);
+        $this->container['deedDomainModel']->update($this->domainId, $project, 0);
+        $this->container['db']->getConnection()->prepare('UPDATE deed_domains SET registry_expires_at = ? WHERE id = ?')
+            ->execute([time() + 5 * 86400, $this->domainId]);
+        $this->failingRegistry();
+        $this->assertSame(303, $this->dispatch('refresh', ['domain_id' => (string) $this->domainId], Role::APP_ADMIN)[0]);
+    }
+
+    private function failingRegistry(): void
+    {
+        // The refresh proceeds; a failing registry is enough to show it was not refused.
+        $fetcher = $this->createMock(HttpFetcher::class);
+        $fetcher->method('fetch')->willReturn(new \Kanboard\Plugin\Deed\Client\HttpResponse(500, ''));
+        $this->container['deedHttp'] = $fetcher;
+    }
+
     public function testCustomProjectRolesAreRefusedForSelectionKeepAndRefresh(): void
     {
         // A custom role may forbid creating or closing tasks; Deed writes through models, so only built-in write roles pass.
