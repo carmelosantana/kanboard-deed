@@ -60,10 +60,32 @@ final class DeedProcedure
         return $domain === null ? null : $this->container['deedDomainRecords']->detail($domain);
     }
 
-    public function deedDomainAdd(mixed $domains = null, mixed $project_id = 0, mixed $assignee_id = 0): never
+    public function deedDomainAdd(mixed $domains = null, mixed $project_id = 0, mixed $assignee_id = 0): array
     {
         $this->guard();
-        throw new ResponseException('Not implemented', -32601);
+        if (!is_int($project_id) || !is_int($assignee_id)) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+        if (is_array($domains) && array_is_list($domains)) {
+            foreach ($domains as $domain) {
+                if (!is_string($domain)) {
+                    throw new ResponseException('Invalid params', -32602);
+                }
+            }
+            $domains = implode("\n", $domains);
+        }
+        if (!is_string($domains) || preg_match('/\A[,\s]*\z/u', $domains) === 1) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+
+        $this->checkAssignment(0, $project_id, $assignee_id);
+
+        return $this->container['deedDomainModel']->bulkAdd(
+            $domains,
+            $this->container['userSession']->getId(),
+            $project_id,
+            $assignee_id
+        );
     }
 
     public function deedDomainRefresh(mixed $domain_id = null): never
@@ -72,22 +94,53 @@ final class DeedProcedure
         throw new ResponseException('Not implemented', -32601);
     }
 
-    public function deedDomainUpdate(mixed $domain_id = null, mixed $project_id = null, mixed $assignee_id = null): never
+    public function deedDomainUpdate(mixed $domain_id = null, mixed $project_id = null, mixed $assignee_id = null): bool
     {
         $this->guard();
-        throw new ResponseException('Not implemented', -32601);
+        if (!is_int($domain_id) || !is_int($project_id) || !is_int($assignee_id)) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+
+        $domains = $this->container['deedDomainModel'];
+        $domain = $domains->get($domain_id);
+        if ($domain === null) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+        $this->checkAssignment((int) $domain['project_id'], $project_id, $assignee_id);
+        $domains->update($domain_id, $project_id, $assignee_id);
+
+        return true;
     }
 
-    public function deedDomainRemove(mixed $domain_id = null): never
+    public function deedDomainRemove(mixed $domain_id = null): bool
     {
         $this->guard();
-        throw new ResponseException('Not implemented', -32601);
+        if (!is_int($domain_id)) {
+            throw new ResponseException('Invalid params', -32602);
+        }
+
+        return $this->container['deedDomainModel']->remove($domain_id);
     }
 
     public function deedLookup(mixed $query = null): never
     {
         $this->guard();
         throw new ResponseException('Not implemented', -32601);
+    }
+
+    private function checkAssignment(int $currentProjectId, int $projectId, int $assigneeId): void
+    {
+        $session = $this->container['userSession'];
+        $invalidAssignment = $this->container['deedDomainAssignment']->check(
+            $session->getId(),
+            $session->isAdmin(),
+            $currentProjectId,
+            $projectId,
+            $assigneeId
+        );
+        if ($invalidAssignment !== null) {
+            throw new ResponseException('Invalid params', -32602);
+        }
     }
 
     private function guard(): void

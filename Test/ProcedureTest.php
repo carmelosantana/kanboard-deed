@@ -85,6 +85,137 @@ final class ProcedureTest extends Base
         }
     }
 
+    public function testAddMatchesBulkAdd(): void
+    {
+        $users = $this->container['userModel'];
+        $manager = (int) $users->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $assignee = (int) $users->create(['username' => 'owner']);
+        $disabled = (int) $users->create(['username' => 'disabled-owner']);
+        $users->disable($disabled);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $projects = $this->container['projectModel'];
+        $allowed = (int) $projects->create(['name' => 'Renewals'], 1, true);
+        $hidden = (int) $projects->create(['name' => 'Private', 'is_private' => 1]);
+        $this->container['projectUserRoleModel']->addUser($allowed, $manager, Role::PROJECT_MEMBER);
+        $domains = $this->container['deedDomainModel'];
+
+        foreach ([
+            [],
+            ['domains' => ''],
+            ['domains' => " ,\n"],
+            ['domains' => []],
+            ['domains' => ['example.com' => 'example.org']],
+            ['domains' => ['example.com', 23]],
+            ['domains' => 23],
+            ['domains' => 'example.com', 'project_id' => (string) $allowed],
+            ['domains' => 'example.com', 'assignee_id' => null],
+            ['domains' => 'example.com', 'project_id' => $hidden, 'assignee_id' => $assignee],
+            ['domains' => 'example.com', 'project_id' => $allowed, 'assignee_id' => $disabled],
+        ] as $invalidParams) {
+            $this->assertInvalidParams('deedDomainAdd', $invalidParams);
+        }
+        $this->assertSame([], $domains->listAll());
+
+        $params = ['domains' => "example.com, example.org\nbad_name example.com"];
+        $names = ['example.com', 'example.org'];
+        $this->assertSame(
+            ['added' => $names, 'existing' => [], 'invalid' => ['bad_name']],
+            $this->call('deedDomainAdd', $params)
+        );
+        $this->assertSame(
+            ['added' => [], 'existing' => $names, 'invalid' => ['bad_name']],
+            $this->call('deedDomainAdd', $params)
+        );
+        $assignedNames = ['example.net', 'xn--bcher-kva.example'];
+        $this->assertSame(
+            ['added' => $assignedNames, 'existing' => [], 'invalid' => []],
+            $this->call('deedDomainAdd', ['domains' => $assignedNames, 'project_id' => $allowed, 'assignee_id' => $assignee])
+        );
+        $this->assertSame(
+            ['added' => [], 'existing' => [], 'invalid' => ['bücher.example']],
+            $this->call('deedDomainAdd', ['domains' => 'bücher.example'])
+        );
+
+        $rows = array_column($domains->listAll(), null, 'name');
+        $this->assertCount(4, $rows);
+        foreach ($names as $name) {
+            $this->assertSame($manager, (int) $rows[$name]['created_by']);
+            $this->assertSame(0, (int) $rows[$name]['project_id']);
+            $this->assertSame(0, (int) $rows[$name]['assignee_id']);
+        }
+        foreach ($assignedNames as $name) {
+            $this->assertSame($manager, (int) $rows[$name]['created_by']);
+            $this->assertSame($allowed, (int) $rows[$name]['project_id']);
+            $this->assertSame($assignee, (int) $rows[$name]['assignee_id']);
+        }
+    }
+
+    public function testUpdateValidatesLikeTheEditPage(): void
+    {
+        $users = $this->container['userModel'];
+        $manager = (int) $users->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $assignee = (int) $users->create(['username' => 'owner']);
+        $disabled = (int) $users->create(['username' => 'disabled-owner']);
+        $users->disable($disabled);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $projects = $this->container['projectModel'];
+        $allowed = (int) $projects->create(['name' => 'Renewals'], 1, true);
+        $hidden = (int) $projects->create(['name' => 'Private', 'is_private' => 1]);
+        $this->container['projectUserRoleModel']->addUser($allowed, $manager, Role::PROJECT_MEMBER);
+        $domains = $this->container['deedDomainModel'];
+        $id = $domains->create('example.com', $manager);
+        $alreadyHidden = $domains->create('example.org', 1, $hidden);
+
+        $this->assertTrue($this->call('deedDomainUpdate', [
+            'domain_id' => $id, 'project_id' => $allowed, 'assignee_id' => $assignee,
+        ]));
+        $updated = $domains->get($id);
+        $this->assertSame($allowed, (int) $updated['project_id']);
+        $this->assertSame($assignee, (int) $updated['assignee_id']);
+
+        foreach ([
+            ['domain_id' => $id, 'project_id' => $hidden, 'assignee_id' => 0],
+            ['domain_id' => $id, 'project_id' => 0, 'assignee_id' => $disabled],
+            ['domain_id' => (string) $id, 'project_id' => 0, 'assignee_id' => 0],
+            ['domain_id' => $id, 'project_id' => '0', 'assignee_id' => 0],
+            ['domain_id' => $id, 'project_id' => 0, 'assignee_id' => '0'],
+            ['project_id' => 0, 'assignee_id' => 0],
+            ['domain_id' => $id, 'assignee_id' => 0],
+            ['domain_id' => $id, 'project_id' => 0],
+            ['domain_id' => $alreadyHidden + 1, 'project_id' => 0, 'assignee_id' => 0],
+        ] as $invalidParams) {
+            $this->assertInvalidParams('deedDomainUpdate', $invalidParams);
+            $this->assertSame($updated, $domains->get($id));
+        }
+
+        $this->assertTrue($this->call('deedDomainUpdate', [
+            'domain_id' => $alreadyHidden, 'project_id' => $hidden, 'assignee_id' => $assignee,
+        ]));
+        $kept = $domains->get($alreadyHidden);
+        $this->assertSame($hidden, (int) $kept['project_id']);
+        $this->assertSame($assignee, (int) $kept['assignee_id']);
+    }
+
+    public function testRemoveReturnsWhetherARowWent(): void
+    {
+        $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_MANAGER];
+        $domains = $this->container['deedDomainModel'];
+        $id = $domains->create('example.com', 1);
+        $db = $this->container['db'];
+        $snapshots = $db->table('deed_snapshots');
+        $renewals = $db->table('deed_renewals');
+        $this->assertTrue($snapshots->insert(['domain_id' => $id, 'observed_at' => 1700000000, 'data' => '{}']));
+        $this->assertTrue($renewals->insert(['domain_id' => $id, 'cycle_expires_at' => 1800000000, 'task_id' => 1]));
+
+        $this->assertInvalidParams('deedDomainRemove', []);
+        $this->assertInvalidParams('deedDomainRemove', ['domain_id' => (string) $id]);
+        $this->assertTrue($this->call('deedDomainRemove', ['domain_id' => $id]));
+        $this->assertNull($domains->get($id));
+        $this->assertSame(0, $snapshots->count());
+        $this->assertSame(0, $renewals->count());
+        $this->assertFalse($this->call('deedDomainRemove', ['domain_id' => $id]));
+    }
+
     public function testEveryProcedureRefusesTheApplicationToken(): void
     {
         $handler = $this->container['api']->getProcedureHandler();
