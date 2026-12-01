@@ -40,6 +40,32 @@
     white-space: nowrap;
 }
 
+.deed-facts {
+    display: grid;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
+    gap: var(--space-2, 0.5rem) var(--space-4, 1rem);
+}
+
+.deed-facts dt {
+    font-weight: 600;
+}
+
+.deed-facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+    .deed-facts {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: var(--space-1, 0.25rem);
+    }
+
+    .deed-facts dt:not(:first-child) {
+        margin-block-start: var(--space-2, 0.5rem);
+    }
+}
+
 .deed-history {
     padding-inline-start: 2.5em;
     list-style-position: outside;

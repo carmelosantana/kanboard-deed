@@ -2,6 +2,8 @@
 
 namespace Kanboard\Plugin\Deed\Test;
 
+use DOMDocument;
+use DOMXPath;
 use Kanboard\Core\Controller\Runner;
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
@@ -45,8 +47,8 @@ class DomainDetailTest extends Base
         $expiry = strtotime('2030-07-31 UTC');
         $pdo = $this->container['db']->getConnection();
         $pdo->prepare(
-            'UPDATE deed_domains SET rdap_url = ?, last_success_at = ?, registry_expires_at = ?, statuses = ?, nameservers = ? WHERE id = ?'
-        )->execute([$registry, $success, $expiry, '["client transfer prohibited"]', '["ns2.example.com"]', $this->domainId]);
+            'UPDATE deed_domains SET status = ?, rdap_url = ?, last_success_at = ?, registry_expires_at = ?, statuses = ?, nameservers = ? WHERE id = ?'
+        )->execute(['not_found', $registry, $success, $expiry, '["client transfer prohibited"]', '["ns2.example.com"]', $this->domainId]);
         $this->container['deedCache']->save([
             'cache_key' => 'lookup:domain:'.hash('sha256', 'example.com'), 'url' => $registry,
             'body' => json_encode(['status' => 'ok', 'rdap_url' => $registry, 'related_url' => $registrar]),
@@ -74,7 +76,15 @@ class DomainDetailTest extends Base
             $this->assertStringContainsString('href="'.$source.'"', $body);
         }
         $this->assertStringContainsString($this->container['helper']->dt->datetime($success), $body);
-        $this->assertStringContainsString('deed-stale', $body);
+        $this->assertMatchesRegularExpression(
+            '~<dt>Watchlist status</dt>\s*<dd>\s*<span data-slot="status" data-state="not_found">\s*'
+            .'<span aria-hidden="true">✕\s*</span>\s*<span class="deed-badge deed-badge--red">Not registered</span>\s*</span>~u',
+            $body
+        );
+        $this->assertStringContainsString(
+            '<span data-slot="pill" data-tone="warning" class="deed-badge deed-badge--amber deed-stale">Stale</span>',
+            $body
+        );
         $this->assertStringContainsString('client transfer prohibited', $body);
         $taskUrl = $this->container['helper']->url->href('TaskViewController', 'show', ['task_id' => $open]);
         $this->assertStringContainsString('href="'.$taskUrl.'"', $body);
@@ -86,6 +96,44 @@ class DomainDetailTest extends Base
         $this->assertLessThan(strpos($body, 'ns1.example.com'), strpos($body, 'New &lt;Registrar&gt;'));
         $this->assertSame(1, substr_count($body, 'Unchanged Registrar'));
         $this->assertStringContainsString('/dns/'.$this->domainId, $body);
+    }
+
+    public function testDetailFactsAreAPlainDl(): void
+    {
+        [$status, $body] = $this->dispatch('show');
+        $this->assertSame(200, $status);
+        $document = new DOMDocument();
+        $document->loadHTML($body, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($document);
+        $facts = $xpath->query('//h3[normalize-space()="Registration"]/following-sibling::*[1][self::dl[@class="deed-facts"]]')->item(0);
+        $this->assertNotNull($facts, 'Registration must use dl.deed-facts.');
+        $this->assertFalse($facts->hasAttribute('data-slot'));
+
+        $labels = [
+            'Watchlist status', 'Registrar', 'Registered on', 'Registry expiry', 'Registrar expiry',
+            'Registration statuses', 'Nameservers', 'Last checked', 'Last successful refresh', 'Renewal task',
+        ];
+        $children = $xpath->query('./*', $facts);
+        $this->assertCount(count($labels) * 2, $children);
+        foreach ($labels as $index => $label) {
+            $term = $children->item($index * 2);
+            $this->assertSame('dt', $term->nodeName);
+            $this->assertSame($label, trim($term->textContent));
+            $this->assertSame('dd', $children->item($index * 2 + 1)->nodeName);
+        }
+    }
+
+    public function testDetailFactsGridStacksOnPhones(): void
+    {
+        $css = file_get_contents(__DIR__.'/../Assets/css/deed.css');
+        $this->assertSame(1, preg_match('/(?:^|})\s*\.deed-facts\s*\{([^}]+)\}/', $css, $rule));
+        $this->assertMatchesRegularExpression('/\bdisplay:\s*grid\s*;/', $rule[1]);
+        $this->assertMatchesRegularExpression('/\bgrid-template-columns:\s*[^;]+;/', $rule[1]);
+        $this->assertMatchesRegularExpression('/\bgap:\s*var\(--space-\d+,\s*[^;)]+\)/', $rule[1]);
+        $this->assertMatchesRegularExpression(
+            '/@media\s*\(\s*max-width:\s*640px\s*\)\s*\{\s*\.deed-facts\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/',
+            $css
+        );
     }
 
     public function testHistoryNumbersHaveRoomOnPhones(): void

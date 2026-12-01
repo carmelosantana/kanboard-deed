@@ -47,25 +47,32 @@ $domainRoute = ['plugin' => 'Deed', 'domain_id' => $domain['id']];
         }
         return in_array($field, $dates, true) ? gmdate('Y-m-d', (int) $value) : (string) $value;
     };
-    $status = match ($domain['status']) {
-        'pending' => t('Pending'),
-        'ok' => t('OK'),
-        'not_found' => t('Not registered'),
-        'unsupported' => t('Unsupported'),
-        'error' => t('Error'),
-        default => $domain['status'],
+    $status = $domain['status'];
+    [$label, $icon] = match ($status) {
+        'pending' => [t('Pending'), '⏱'],
+        'ok' => [t('OK'), '●'],
+        'not_found' => [t('Not registered'), '✕'],
+        'unsupported' => [t('Unsupported'), '▲'],
+        'error' => [t('Error'), '✕'],
+        default => [$status, '✕'],
     };
     ?>
 
     <h3><?= t('Registration') ?></h3>
-    <dl>
+    <dl class="deed-facts">
         <dt><?= t('Watchlist status') ?></dt>
         <dd>
-            <span class="deed-badge<?= $domain['status'] === 'not_found' ? ' deed-badge--red' : '' ?>"><?= $this->text->e($status) ?></span>
+            <span data-slot="status" data-state="<?= $this->text->e($status) ?>">
+                <span aria-hidden="true"><?= $icon ?> </span><?php
+                if ($status === 'not_found'): ?>
+                    <span class="deed-badge deed-badge--red"><?= $this->text->e($label) ?></span>
+                <?php else:
+                    echo $this->text->e($label);
+                endif ?></span>
             <?php if ($domain['last_error'] !== null): ?>
-                <?php if ($domain['status'] === 'error'): ?>
+                <?php if ($status === 'error'): ?>
                     <div><?= $this->text->e($domain['last_error']) ?></div>
-                <?php elseif ($domain['status'] === 'ok'): ?>
+                <?php elseif ($status === 'ok'): ?>
                     <div><?= t('Registrar data unavailable') ?></div>
                 <?php endif ?>
             <?php endif ?>
@@ -83,7 +90,7 @@ $domainRoute = ['plugin' => 'Deed', 'domain_id' => $domain['id']];
         <dd>
             <?= $domain['last_success_at'] === null ? t('Never') : $this->dt->datetime($domain['last_success_at']) ?>
             <?php if ($stale): ?>
-                <span class="deed-badge deed-stale"><?= t('Stale') ?></span>
+                <span data-slot="pill" data-tone="warning" class="deed-badge deed-badge--amber deed-stale"><?= t('Stale') ?></span>
                 <?= t('No successful refresh in over 3 days.') ?>
             <?php endif ?>
         </dd>
