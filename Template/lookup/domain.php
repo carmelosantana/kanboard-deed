@@ -12,7 +12,7 @@
             t('Nameservers') => implode(', ', $record['nameservers'] ?? []),
         ];
         ?>
-        <dl>
+        <dl class="deed-facts">
             <?php foreach ($fields as $label => $field): ?>
                 <dt><?= $this->text->e($label) ?></dt>
                 <dd><?= $this->text->e($field === null || $field === '' ? '—' : $field) ?></dd>

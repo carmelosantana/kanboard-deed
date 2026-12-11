@@ -49,6 +49,22 @@
     white-space: nowrap;
 }
 
+/* A row header is a cell of its row, not a column heading: no header rule or header type. */
+.deed-domains tbody th {
+    box-shadow: inset 0 -1px var(--row-line, var(--border, transparent));
+    font-size: inherit;
+    font-weight: 500;
+    color: inherit;
+}
+
+.deed-domains tbody tr:last-child th {
+    box-shadow: none;
+}
+
+.deed-domains tbody :is(th, td) {
+    vertical-align: middle;
+}
+
 .deed-facts {
     display: grid;
     grid-template-columns: fit-content(40%) minmax(0, 1fr);
@@ -56,7 +72,7 @@
 }
 
 .deed-facts dt {
-    font-weight: 600;
+    color: var(--muted-foreground, inherit);
 }
 
 .deed-facts dd {
