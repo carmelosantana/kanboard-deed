@@ -1,6 +1,6 @@
 <section class="panel">
     <h3><?= $this->text->e($title ?? t('IP network')) ?> · <?= $this->text->e($value) ?></h3>
-    <dl>
+    <dl class="deed-facts">
         <?php foreach ([
             'name' => t('Name'),
             'handle' => t('Handle'),

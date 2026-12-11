@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 — 2026-12-11
+
+- Row headers read as part of their row, fact labels are muted, and lookup results use the same facts grid.
+
 ## 1.2.0 — 2026-12-01
 
 - Moved Deed's settings page to Harbor's settings kit.
