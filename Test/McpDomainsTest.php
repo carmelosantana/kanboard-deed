@@ -246,6 +246,8 @@ final class McpDomainsTest extends Base
         ], $record['changes'][0]);
         // The oldest one returned still compares with the row before it.
         $this->assertSame('Registrar 2', $record['changes'][9]['changes'][0]['before']);
+        $history = $this->container['deedSnapshotModel']->history($id, 2);
+        $this->assertSame([2, 'Registrar 10'], [count($history), $history[1]['changes']['registrar']['before']]);
 
         $this->assertRefused('missing.example is not on the watchlist', 'getDomain', ['name' => 'missing.example']);
         $this->assertRefused('Punycode', 'getDomain', ['name' => 'bücher.example']);
