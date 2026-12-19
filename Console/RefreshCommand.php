@@ -31,13 +31,13 @@ final class RefreshCommand extends BaseCommand
                 return self::FAILURE;
             }
 
-            $id = $this->db->table('deed_domains')->eq('name', $name)->findOneColumn('id');
-            if ($id === false) {
+            $watched = $this->deedDomainModel->getByName($name);
+            if ($watched === null) {
                 $output->writeln("<error>Domain is not on the watchlist: {$name}</error>");
                 return self::FAILURE;
             }
 
-            $result = $this->deedRefreshService->refresh((int) $id);
+            $result = $this->deedRefreshService->refresh((int) $watched['id']);
             $counts = ['refreshed' => 0, 'failed' => 0, 'skipped' => 0];
             ++$counts[match ($result['status'] ?? null) {
                 'ok', 'not_found' => 'refreshed',

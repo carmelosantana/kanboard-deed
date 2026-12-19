@@ -9,7 +9,7 @@ const VERSION = 1;
 function version_1(PDO $pdo): void
 {
     $pdo->exec(<<<'SQL'
-        CREATE TABLE deed_domains (
+        CREATE TABLE IF NOT EXISTS deed_domains (
             id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
             name VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
             project_id INT NOT NULL DEFAULT 0,
@@ -34,7 +34,7 @@ function version_1(PDO $pdo): void
         SQL);
 
     $pdo->exec(<<<'SQL'
-        CREATE TABLE deed_snapshots (
+        CREATE TABLE IF NOT EXISTS deed_snapshots (
             id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
             domain_id INT NOT NULL,
             observed_at BIGINT NOT NULL,
@@ -43,7 +43,7 @@ function version_1(PDO $pdo): void
         SQL);
 
     $pdo->exec(<<<'SQL'
-        CREATE TABLE deed_renewals (
+        CREATE TABLE IF NOT EXISTS deed_renewals (
             id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
             domain_id INT NOT NULL,
             cycle_expires_at BIGINT NOT NULL,
@@ -55,7 +55,7 @@ function version_1(PDO $pdo): void
         SQL);
 
     $pdo->exec(<<<'SQL'
-        CREATE TABLE deed_cache (
+        CREATE TABLE IF NOT EXISTS deed_cache (
             cache_key VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY,
             url TEXT NOT NULL,
             body MEDIUMTEXT NOT NULL,

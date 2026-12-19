@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 — 2026-12-19
+
+- Added MCP tools for agents, with McpServer 0.7.0 or later: list and read watched domains, add, refresh and assign them, and look up a
+  domain, IP address or ASN. They follow the pages' access rules. Removing a domain stays on the Domains page.
+- A second request that repeats installation now skips existing tables.
+
 ## 1.2.1 — 2026-12-11
 
 - Row headers read as part of their row, fact labels are muted, and lookup results use the same facts grid.

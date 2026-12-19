@@ -11,6 +11,7 @@ class HttpFetcher
     private const MAX_BODY_BYTES = 1024 * 1024;
     private const MAX_REDIRECTS = 2;
     private const HOST_INTERVAL = 2.0;
+    private const TIMEOUT = 10;
 
     private readonly Closure $transfer;
     private readonly Closure $clock;
@@ -19,6 +20,7 @@ class HttpFetcher
     private array $activeHosts = [];
     /** @var array<string, float|null> */
     private array $completedAt = [];
+    private ?float $deadline = null;
 
     /**
      * The transfer executes cURL options, invokes their callbacks and returns
@@ -35,6 +37,20 @@ class HttpFetcher
         $this->transfer = $transfer ?? $this->executeCurl(...);
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->sleeper = $sleeper ?? static fn (float $seconds) => usleep((int) ceil($seconds * 1000000));
+    }
+
+    /**
+     * Run $work with one time limit across all its requests. Past it, a fetch fails with deadline_exceeded.
+     * A name lookup cannot be cut short, so the last one may run a little over.
+     */
+    public function within(float $seconds, Closure $work): mixed
+    {
+        $this->deadline = ($this->clock)() + $seconds;
+        try {
+            return $work();
+        } finally {
+            $this->deadline = null;
+        }
     }
 
     /** @param array<string, string> $headers Optional cache validators. */
@@ -54,6 +70,7 @@ class HttpFetcher
 
         for ($redirects = 0; ; ++$redirects) {
             [$url, $host, $port] = $this->httpsTarget($url);
+            $this->remaining();
             $address = $this->checkedAddress($host);
             $response = $this->request($url, $host, $port, $address, $requestHeaders);
             $location = $response->header('Location');
@@ -145,7 +162,7 @@ class HttpFetcher
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_PROXY => '',
-            CURLOPT_TIMEOUT => 10,
+            CURLOPT_TIMEOUT => self::TIMEOUT,
             CURLOPT_USERAGENT => 'Kanboard-Deed/'.$this->version.' (+'.$this->applicationUrl.')',
             CURLOPT_HTTPHEADER => $requestHeaders,
             CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$headers): int {
@@ -181,14 +198,21 @@ class HttpFetcher
                 $last = $this->completedAt[$host];
                 $elapsed = $last === null ? 0.0 : max(0.0, ($this->clock)() - $last);
                 if ($elapsed < self::HOST_INTERVAL) {
+                    $this->remaining(self::HOST_INTERVAL - $elapsed);
                     ($this->sleeper)(self::HOST_INTERVAL - $elapsed);
                 }
+            }
+            $remaining = $this->remaining();
+            if ($remaining !== null) {
+                unset($options[CURLOPT_TIMEOUT]);
+                $options[CURLOPT_TIMEOUT_MS] = (int) (min(self::TIMEOUT, $remaining) * 1000);
             }
             $status = ($this->transfer)($options);
         } catch (RuntimeException $error) {
             if ($bodyTooLarge) {
                 throw new RuntimeException('body_too_large', 0, $error);
             }
+            $this->remaining();
             throw $error;
         } finally {
             try {
@@ -202,6 +226,21 @@ class HttpFetcher
         }
 
         return new HttpResponse($status, $body, $headers, $completedAt === null ? null : (int) $completedAt);
+    }
+
+    /** Seconds left after $wait, or null without a deadline. */
+    private function remaining(float $wait = 0): ?float
+    {
+        if ($this->deadline === null) {
+            return null;
+        }
+        $remaining = $this->deadline - ($this->clock)() - $wait;
+        // Under a millisecond would reach cURL as 0, which means no limit.
+        if ($remaining < 0.001) {
+            throw new RuntimeException('deadline_exceeded');
+        }
+
+        return $remaining;
     }
 
     private function executeCurl(array $options): int

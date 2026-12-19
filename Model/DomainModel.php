@@ -58,6 +58,16 @@ final class DomainModel
         return $domain === false ? null : $domain;
     }
 
+    /** @param string $name A name from normalise(). */
+    public function getByName(string $name): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM deed_domains WHERE name = ?');
+        $statement->execute([$name]);
+
+        $domain = $statement->fetch(PDO::FETCH_ASSOC);
+        return $domain === false ? null : $domain;
+    }
+
     /** Return the new domain ID, or null if the name is already watched. */
     public function create(string $input, int $createdBy, int $projectId = 0, int $assigneeId = 0): ?int
     {

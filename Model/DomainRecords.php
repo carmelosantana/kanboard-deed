@@ -26,9 +26,9 @@ final class DomainRecords
     }
 
     /** The watchlist also shows the last error in its status cell. */
-    public function watchlistRows(): array
+    public function watchlistRows(?int $projectId = null): array
     {
-        return $this->buildRows(null, true);
+        return $this->buildRows($projectId, true);
     }
 
     /**

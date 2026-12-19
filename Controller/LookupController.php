@@ -22,11 +22,7 @@ class LookupController extends BaseController
 
             try {
                 [$type, $value] = LookupQuery::classify($query);
-                $record = match ($type) {
-                    'domain' => $this->deedRdap->lookupDomain($value),
-                    'network' => $this->deedRdap->lookupIp($value),
-                    'autnum' => $this->deedRdap->lookupAsn($value),
-                };
+                $record = $this->deedRdap->lookupQuery($type, $value);
                 $result = [
                     'type' => $type,
                     'value' => $value,

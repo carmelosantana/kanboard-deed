@@ -5,7 +5,6 @@ namespace Kanboard\Plugin\Deed\Controller;
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
 use Kanboard\Plugin\Deed\Model\BulkLimitException;
-use Kanboard\Plugin\Deed\Model\SnapshotModel;
 
 class DomainController extends BaseController
 {
@@ -232,24 +231,12 @@ class DomainController extends BaseController
 
     private function renderDetail(array $domain): void
     {
-        $snapshots = $this->deedSnapshotModel->listForDomain((int) $domain['id']);
-        $history = [];
-        for ($i = 0, $count = count($snapshots); $i < $count; ++$i) {
-            $snapshot = $snapshots[$i];
-            $history[] = [
-                'observed_at' => $snapshot['observed_at'],
-                'changes' => isset($snapshots[$i + 1])
-                    ? SnapshotModel::diff($snapshots[$i + 1]['data'], $snapshot['data'])
-                    : [],
-            ];
-        }
-
         $hasRenewalProject = $this->projectModel->exists($domain['project_id'])
             || $this->projectModel->exists((int) $this->configModel->getOption('deed_default_project_id', 0));
         $this->renderPage('show', $domain['name'], [
             'domain' => $domain,
             'view' => 'detail',
-            'history' => $history,
+            'history' => $this->deedSnapshotModel->history((int) $domain['id']),
             'sources' => $this->sourceUrls($domain),
             'stale' => $this->deedRefreshService->isStale($domain),
             'renewal' => $this->deedRenewalService->openRenewalFor(
