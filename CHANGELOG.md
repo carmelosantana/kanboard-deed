@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — Unreleased
+## 1.3.0 — 2026-12-19
 
 - Added MCP tools for agents, with McpServer 0.7.0 or later: list and read watched domains, add, refresh and assign them, and look up a
   domain, IP address or ASN. They follow the pages' access rules. Removing a domain stays on the Domains page.
