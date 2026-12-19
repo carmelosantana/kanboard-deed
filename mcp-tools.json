@@ -1,0 +1,57 @@
+{
+    "plugin": "Deed",
+    "version": "1.3.0",
+    "tools": [
+        {
+            "name": "deed_domains",
+            "title": "Deed domain watchlist",
+            "description": "Deed plugin: list watched domain registrations, soonest expiry first, or get one domain's registrar, expiry, nameservers, recent changes and renewal task. Use expiring_within_days to find renewals coming up. App managers and administrators see every domain. Project members must give project_id and can only list. Data is from the last check, at most a day old for a healthy domain.",
+            "profiles": ["full"],
+            "readTokens": true,
+            "annotations": {"readOnlyHint": true},
+            "argumentSchemas": {
+                "project_id": {"type": "integer", "minimum": 1, "description": "Only domains linked to this project."},
+                "expiring_within_days": {"type": "integer", "minimum": 0, "maximum": 3650, "description": "Includes expired domains. Domains with no known expiry are only counted, in unknown_expiry."},
+                "name": {"type": "string", "maxLength": 253, "description": "Watched domain, such as example.com."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Default 25."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Use next_offset from the previous page."}
+            },
+            "actions": [
+                {"name": "list", "handler": "listDomains", "params": {"required": [], "optional": ["project_id", "expiring_within_days", "limit", "offset"]}, "errors": []},
+                {"name": "get", "handler": "getDomain", "params": {"required": ["name"], "optional": []}, "errors": []}
+            ]
+        },
+        {
+            "name": "deed_watch",
+            "title": "Deed add and refresh domains",
+            "description": "Deed plugin: add domains to the watchlist, refresh one from its registry now, or assign a domain to a project and person. App managers and administrators only, with write access to the project. A refresh can create, comment on or close a renewal task there. Domains refresh daily by themselves, so refresh only when you need current data. A person removes domains on the Domains page.",
+            "profiles": ["full"],
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": true},
+            "argumentSchemas": {
+                "domains": {"type": "array", "items": {"type": "string", "maxLength": 253}, "maxItems": 100, "description": "Domain names. Use Punycode for international names."},
+                "name": {"type": "string", "maxLength": 253, "description": "A domain already on the watchlist."},
+                "project_id": {"type": "integer", "minimum": 0, "description": "Project for renewal tasks. 0 for none, which uses the default project. Assign keeps the current one if you leave it out."},
+                "assignee_id": {"type": "integer", "minimum": 0, "description": "User id for renewal tasks. 0 for nobody. Assign keeps the current one if you leave it out."}
+            },
+            "actions": [
+                {"name": "add", "handler": "addDomains", "params": {"required": ["domains"], "optional": ["project_id", "assignee_id"]}, "errors": []},
+                {"name": "refresh", "handler": "refreshDomain", "params": {"required": ["name"], "optional": []}, "errors": []},
+                {"name": "assign", "handler": "assignDomain", "params": {"required": ["name"], "optional": ["project_id", "assignee_id"]}, "errors": []}
+            ]
+        },
+        {
+            "name": "deed_lookup",
+            "title": "Deed registry lookup",
+            "description": "Deed plugin: lookup of who registered a domain, IP address or ASN in the public RDAP registries, whether or not it is on the watchlist. Status not_found means the registry has no such record. App managers and administrators only. The registry sees the query, and answers are cached for up to a day. To keep watching a domain, use deed_watch add.",
+            "profiles": ["full"],
+            "annotations": {"readOnlyHint": true, "openWorldHint": true},
+            "argumentSchemas": {
+                "query": {"type": "string", "maxLength": 253, "description": "example.com, 192.0.2.1 or AS64500."}
+            },
+            "actions": [
+                {"name": "lookup", "handler": "lookup", "params": {"required": ["query"], "optional": []}, "errors": []}
+            ]
+        }
+    ],
+    "errors": {}
+}

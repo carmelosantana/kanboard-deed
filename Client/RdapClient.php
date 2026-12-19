@@ -30,6 +30,16 @@ class RdapClient
         return $this->lookup('domain', self::normaliseDomain($domain), $useCache);
     }
 
+    /** Look up what LookupQuery::classify() returned. */
+    public function lookupQuery(string $type, string $value): array
+    {
+        return match ($type) {
+            'domain' => $this->lookupDomain($value),
+            'network' => $this->lookupIp($value),
+            'autnum' => $this->lookupAsn($value),
+        };
+    }
+
     /** Read the last cached sources, even after the lookup TTL, without making a request. */
     public function cachedDomainSource(string $name): ?array
     {

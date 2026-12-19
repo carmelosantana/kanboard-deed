@@ -14,6 +14,7 @@ use Kanboard\Plugin\Deed\Model\DnsLookup;
 use Kanboard\Plugin\Deed\Model\DomainAssignment;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Model\DomainRecords;
+use Kanboard\Plugin\Deed\Model\McpDomains;
 use Kanboard\Plugin\Deed\Model\RdapParser;
 use Kanboard\Plugin\Deed\Model\RefreshService;
 use Kanboard\Plugin\Deed\Model\RenewalService;
@@ -166,6 +167,27 @@ class Plugin extends Base
         ]);
     }
 
+    /** Local handlers behind mcp-tools.json, called by the McpServer plugin when it is installed. */
+    public function getMcpHandlers(): array
+    {
+        $domains = new McpDomains($this->container);
+
+        return [
+            'listDomains' => $domains->listDomains(...),
+            'getDomain' => $domains->getDomain(...),
+            'addDomains' => $domains->addDomains(...),
+            'refreshDomain' => $domains->refreshDomain(...),
+            'assignDomain' => $domains->assignDomain(...),
+            'lookup' => $domains->lookup(...),
+        ];
+    }
+
+    /** Hides the tools a caller cannot use. Each handler checks again. */
+    public function isMcpToolEnabled(string $tool): bool
+    {
+        return (new McpDomains($this->container))->isToolEnabled($tool);
+    }
+
     public function getPluginName(): string
     {
         return 'Deed';
@@ -183,7 +205,7 @@ class Plugin extends Base
 
     public function getPluginVersion(): string
     {
-        return '1.2.1';
+        return '1.3.0';
     }
 
     public function getPluginHomepage(): string

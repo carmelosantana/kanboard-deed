@@ -56,7 +56,7 @@ final class DeedProcedure
             } catch (InvalidArgumentException) {
                 throw new ResponseException('Invalid params', -32602);
             }
-            $domain = $this->container['db']->table('deed_domains')->eq('name', $name)->findOne();
+            $domain = $this->container['deedDomainModel']->getByName($name);
         }
 
         return $domain === null ? null : $this->container['deedDomainRecords']->detail($domain, $this->canViewProject());
@@ -166,14 +166,7 @@ final class DeedProcedure
             throw new ResponseException('Invalid params', -32602);
         }
 
-        $rdap = $this->container['deedRdap'];
-        $record = match ($type) {
-            'domain' => $rdap->lookupDomain($value),
-            'network' => $rdap->lookupIp($value),
-            'autnum' => $rdap->lookupAsn($value),
-        };
-
-        return ['type' => $type, 'value' => $value, 'record' => $record];
+        return ['type' => $type, 'value' => $value, 'record' => $this->container['deedRdap']->lookupQuery($type, $value)];
     }
 
     private function checkAssignment(int $currentProjectId, int $projectId, int $assigneeId): void

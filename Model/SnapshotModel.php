@@ -17,10 +17,11 @@ final class SnapshotModel
     }
 
     /** Return newest observations first, with decoded snapshot data. */
-    public function listForDomain(int $domainId): array
+    public function listForDomain(int $domainId, ?int $limit = null): array
     {
         $statement = $this->pdo->prepare(
             'SELECT * FROM deed_snapshots WHERE domain_id = ? ORDER BY observed_at DESC, id DESC'
+            .($limit === null ? '' : ' LIMIT '.$limit)
         );
         $statement->execute([$domainId]);
 
@@ -30,6 +31,23 @@ final class SnapshotModel
         }
 
         return $snapshots;
+    }
+
+    /** The newest observations, each with what changed since the one before it. The first ever has no changes. */
+    public function history(int $domainId, ?int $limit = null): array
+    {
+        $snapshots = $this->listForDomain($domainId, $limit === null ? null : $limit + 1);
+        $history = [];
+        foreach (array_slice($snapshots, 0, $limit) as $i => $snapshot) {
+            $history[] = [
+                'observed_at' => $snapshot['observed_at'],
+                'changes' => isset($snapshots[$i + 1])
+                    ? self::diff($snapshots[$i + 1]['data'], $snapshot['data'])
+                    : [],
+            ];
+        }
+
+        return $history;
     }
 
     public static function diff(array $prev, array $next): array
