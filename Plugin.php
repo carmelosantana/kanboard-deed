@@ -39,7 +39,8 @@ class Plugin extends Base
         $this->container['deedDnsLookup'] = static fn () => new DnsLookup();
         $this->container['deedHttp'] = static fn ($container) => new HttpFetcher(
             $version,
-            $container['configModel']->get('application_url')
+            $container['configModel']->get('application_url'),
+            fixtureUrl: HttpFetcher::fixtureUrlFromEnvironment()
         );
         $this->container['deedParser'] = static fn () => new RdapParser();
         $this->container['deedBootstrap'] = static fn ($container) => new Bootstrap(
@@ -205,7 +206,7 @@ class Plugin extends Base
 
     public function getPluginVersion(): string
     {
-        return '1.3.0';
+        return '1.3.1';
     }
 
     public function getPluginHomepage(): string

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-19
+
+- Test stacks can send every registry request to one local server with `DEED_FIXTURE_URL`, read from php-fpm's
+  environment only. Unset, nothing changes. The directory screenshots use it so they need no internet.
+
 ## 1.3.0 — 2026-12-19
 
 - Added MCP tools for agents, with McpServer 0.7.0 or later: list and read watched domains, add, refresh and assign them, and look up a

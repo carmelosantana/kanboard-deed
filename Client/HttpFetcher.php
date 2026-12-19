@@ -12,6 +12,8 @@ class HttpFetcher
     private const MAX_REDIRECTS = 2;
     private const HOST_INTERVAL = 2.0;
     private const TIMEOUT = 10;
+    /** Test stacks only: the one local server every request goes to instead (see fixtureUrlFromEnvironment). */
+    public const FIXTURE_ENV = 'DEED_FIXTURE_URL';
 
     private readonly Closure $transfer;
     private readonly Closure $clock;
@@ -25,6 +27,10 @@ class HttpFetcher
     /**
      * The transfer executes cURL options, invokes their callbacks and returns
      * the HTTP status. The clock and sleeper use seconds.
+     *
+     * With a fixture URL (test stacks only), every request goes to that one server instead, the registry host kept as
+     * the first path segment: https://rdap.example/domain/x becomes <fixture>/rdap.example/domain/x. The registry URL is
+     * checked as before, but nothing is looked up or sent anywhere else. Empty or null means off.
      */
     public function __construct(
         private readonly string $version,
@@ -32,11 +38,23 @@ class HttpFetcher
         private readonly Resolver $resolver = new Resolver(),
         ?Closure $transfer = null,
         ?Closure $clock = null,
-        ?Closure $sleeper = null
+        ?Closure $sleeper = null,
+        private readonly ?string $fixtureUrl = null
     ) {
         $this->transfer = $transfer ?? $this->executeCurl(...);
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->sleeper = $sleeper ?? static fn (float $seconds) => usleep((int) ceil($seconds * 1000000));
+    }
+
+    /**
+     * DEED_FIXTURE_URL from the process environment only (php-fpm passes it with an env[] line), never from a request
+     * or a setting, so only whoever runs the server can turn it on. Null when unset or empty.
+     */
+    public static function fixtureUrlFromEnvironment(): ?string
+    {
+        $value = getenv(self::FIXTURE_ENV, true);
+
+        return is_string($value) && $value !== '' ? $value : null;
     }
 
     /**
@@ -68,11 +86,17 @@ class HttpFetcher
             }
         }
 
+        $fixture = $this->fixtureOrigin();
         for ($redirects = 0; ; ++$redirects) {
             [$url, $host, $port] = $this->httpsTarget($url);
             $this->remaining();
-            $address = $this->checkedAddress($host);
-            $response = $this->request($url, $host, $port, $address, $requestHeaders);
+            if ($fixture === null) {
+                $response = $this->request($url, $host, $port, $this->checkedAddress($host), $requestHeaders, CURLPROTO_HTTPS);
+            } else {
+                $authority = $host.($port === 443 ? '' : ':'.$port);
+                $target = $fixture.'/'.$authority.substr($url, strlen('https://'.$authority));
+                $response = $this->request($target, $host, $port, null, $requestHeaders, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+            }
             $location = $response->header('Location');
             if (!in_array($response->status, [301, 302, 303, 307, 308], true) || $location === null) {
                 return $response;
@@ -82,6 +106,23 @@ class HttpFetcher
             }
             $url = $this->redirectUrl($url, $location);
         }
+    }
+
+    /** The fixture's scheme, host and port, null when off; anything more than an origin fails closed. */
+    private function fixtureOrigin(): ?string
+    {
+        if ($this->fixtureUrl === null || $this->fixtureUrl === '') {
+            return null;
+        }
+        $parts = preg_match('/[\x00-\x20\x7f\\\\]/', $this->fixtureUrl) ? false : parse_url($this->fixtureUrl);
+        $scheme = strtolower(is_array($parts) ? ($parts['scheme'] ?? '') : '');
+        if (!is_array($parts) || !in_array($scheme, ['http', 'https'], true) || empty($parts['host'])
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+            || !in_array($parts['path'] ?? '/', ['', '/'], true)) {
+            throw new RuntimeException('invalid_fixture_url');
+        }
+
+        return $scheme.'://'.strtolower($parts['host']).(isset($parts['port']) ? ':'.$parts['port'] : '');
     }
 
     /** @return array{string, string, int} Canonical URL, host and port. */
@@ -152,7 +193,8 @@ class HttpFetcher
         return $addresses[0];
     }
 
-    private function request(string $url, string $host, int $port, string $address, array $requestHeaders): HttpResponse
+    /** A null address means the fixture: no DNS pin. $host still keys the per-server spacing. */
+    private function request(string $url, string $host, int $port, ?string $address, array $requestHeaders, int $protocols): HttpResponse
     {
         $body = '';
         $headers = [];
@@ -160,7 +202,7 @@ class HttpFetcher
         $options = [
             CURLOPT_URL => $url,
             CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_PROTOCOLS => $protocols,
             CURLOPT_PROXY => '',
             CURLOPT_TIMEOUT => self::TIMEOUT,
             CURLOPT_USERAGENT => 'Kanboard-Deed/'.$this->version.' (+'.$this->applicationUrl.')',
@@ -184,7 +226,7 @@ class HttpFetcher
             },
         ];
         // IP literals already identify the checked destination without a DNS override.
-        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false) {
+        if ($address !== null && filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false) {
             $pinnedAddress = str_contains($address, ':') ? '['.$address.']' : $address;
             $options[CURLOPT_RESOLVE] = [$host.':'.$port.':'.$pinnedAddress];
         }

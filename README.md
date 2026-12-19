@@ -122,6 +122,14 @@ registered"). Failed refreshes back off (1 h, 6 h, 24 h) and never erase known d
 RDAP URLs come only from IANA's bootstrap files or one registrar referral. Every request is HTTPS to a public address,
 pinned to the checked IP, with at most 2 redirects, a 10-second timeout and a 1 MiB body cap.
 
+**For test stacks only:** when php-fpm's environment sets `DEED_FIXTURE_URL` to a bare origin such as
+`http://host.docker.internal:11998`, every registry request goes to that server instead, with the registry host
+as the first path segment (`/data.iana.org/rdap/dns.json`, `/rdap.example/domain/…`). URLs are still checked
+as above, but nothing is looked up in DNS or sent anywhere else. Deed reads it from the server's environment
+only, never from a request or a setting. A value that is more than an origin stops every request. Leave it
+unset in production. The directory screenshots use it with `scripts/screenshots/fake-net.mjs`, so they need no
+internet.
+
 ## Development
 
 Run `../testing/run-plugin-tests.sh Deed` from the Deed directory in the Kanboard plugin harness, and

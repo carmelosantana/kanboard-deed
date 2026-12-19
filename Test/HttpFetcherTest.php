@@ -256,11 +256,105 @@ class HttpFetcherTest extends TestCase
         self::assertArrayNotHasKey(CURLOPT_TIMEOUT_MS, $this->requests[0]);
     }
 
-    private function fetcher(array $addresses = [], ?\Closure $clock = null): HttpFetcher
+    public function testFixtureUrlSendsEveryRequestThereWithTheHostInThePath(): void
+    {
+        $this->responses = [[200], [200]];
+        $fetcher = $this->fetcher([], null, 'http://host.docker.internal:11998', false);
+
+        $fetcher->fetch('https://data.iana.org/rdap/dns.json');
+        $fetcher->fetch('https://rdap.example:8443/domain/example.com?x=1');
+
+        self::assertSame('http://host.docker.internal:11998/data.iana.org/rdap/dns.json', $this->requests[0][CURLOPT_URL]);
+        self::assertSame('http://host.docker.internal:11998/rdap.example:8443/domain/example.com?x=1', $this->requests[1][CURLOPT_URL]);
+        self::assertSame(CURLPROTO_HTTP | CURLPROTO_HTTPS, $this->requests[0][CURLOPT_PROTOCOLS]);
+        self::assertArrayNotHasKey(CURLOPT_RESOLVE, $this->requests[0]);
+    }
+
+    public function testFixtureUrlStillRefusesWhatTheRegistryUrlCouldNotBe(): void
+    {
+        $fetcher = $this->fetcher([], null, 'http://host.docker.internal:11998', false);
+
+        foreach (['http://rdap.example/', 'https://rdap.example@elsewhere.example/', 'https://2130706433/'] as $url) {
+            try {
+                $fetcher->fetch($url);
+                self::fail('Expected '.$url.' to be refused');
+            } catch (RuntimeException $error) {
+                self::assertSame('invalid_url', $error->getMessage());
+            }
+        }
+        self::assertSame([], $this->requests);
+    }
+
+    public function testFixtureRedirectIsResolvedAgainstTheRegistryUrl(): void
+    {
+        $this->responses = [[302, ['Location: /next']], [200]];
+        $fetcher = $this->fetcher([], null, 'http://127.0.0.1:11998/', false);
+
+        $fetcher->fetch('https://rdap.example/first');
+
+        self::assertSame('http://127.0.0.1:11998/rdap.example/next', $this->requests[1][CURLOPT_URL]);
+    }
+
+    public static function malformedFixtureUrls(): array
+    {
+        return array_map(static fn ($url) => [$url], [
+            'host.docker.internal:11998', 'ftp://127.0.0.1/', 'http://user:pass@127.0.0.1/', 'http://127.0.0.1/rdap',
+            'http://127.0.0.1/?q=1', 'http://127.0.0.1/#x', "http://127.0.0.1/\n", 'http:///nohost',
+        ]);
+    }
+
+    /** @dataProvider malformedFixtureUrls */
+    public function testMalformedFixtureUrlFailsClosed(string $fixture): void
+    {
+        $fetcher = $this->fetcher([], null, $fixture, false);
+
+        try {
+            $fetcher->fetch('https://rdap.example/');
+            self::fail('Expected the fixture URL to be refused');
+        } catch (RuntimeException $error) {
+            self::assertSame('invalid_fixture_url', $error->getMessage());
+        }
+        self::assertSame([], $this->requests);
+    }
+
+    public function testEmptyFixtureUrlLeavesTheRegistryChecksOn(): void
+    {
+        $this->responses = [[200]];
+        $fetcher = $this->fetcher([], null, '');
+
+        $fetcher->fetch('https://rdap.example/');
+
+        self::assertSame('https://rdap.example/', $this->requests[0][CURLOPT_URL]);
+        self::assertSame(CURLPROTO_HTTPS, $this->requests[0][CURLOPT_PROTOCOLS]);
+        self::assertSame(['rdap.example:443:8.8.8.8'], $this->requests[0][CURLOPT_RESOLVE]);
+        $this->expectExceptionMessage('blocked_address');
+        $this->fetcher(['private.example' => ['10.0.0.1']], null, '')->fetch('https://private.example/');
+    }
+
+    public function testFixtureUrlComesOnlyFromTheProcessEnvironment(): void
+    {
+        putenv('DEED_FIXTURE_URL');
+        self::assertNull(HttpFetcher::fixtureUrlFromEnvironment());
+        putenv('DEED_FIXTURE_URL=');
+        self::assertNull(HttpFetcher::fixtureUrlFromEnvironment());
+        putenv('DEED_FIXTURE_URL=http://host.docker.internal:11998');
+        try {
+            self::assertSame('http://host.docker.internal:11998', HttpFetcher::fixtureUrlFromEnvironment());
+        } finally {
+            putenv('DEED_FIXTURE_URL');
+        }
+    }
+
+    private function fetcher(array $addresses = [], ?\Closure $clock = null, ?string $fixture = null, bool $resolves = true): HttpFetcher
     {
         $resolver = $this->createMock(Resolver::class);
         $addresses += ['rdap.example' => ['8.8.8.8']];
-        $resolver->method('resolve')->willReturnCallback(static fn ($host) => $addresses[$host] ?? []);
+        if ($resolves) {
+            $resolver->method('resolve')->willReturnCallback(static fn ($host) => $addresses[$host] ?? []);
+        } else {
+            // With a fixture nothing is looked up: no name lookup leaves the container either.
+            $resolver->expects(self::never())->method('resolve');
+        }
 
         return new HttpFetcher(
             '1.0.0',
@@ -290,7 +384,8 @@ class HttpFetcherTest extends TestCase
             function (float $seconds): void {
                 $this->sleeps[] = $seconds;
                 $this->now += $seconds;
-            }
+            },
+            $fixture
         );
     }
 }
