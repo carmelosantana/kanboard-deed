@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A second request that repeats installation now skips existing tables.
+
 ## 1.2.1 — 2026-12-11
 
 - Row headers read as part of their row, fact labels are muted, and lookup results use the same facts grid.
