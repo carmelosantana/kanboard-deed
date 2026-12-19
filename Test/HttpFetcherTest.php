@@ -13,6 +13,8 @@ class HttpFetcherTest extends TestCase
     private array $responses = [];
     private array $sleeps = [];
     private float $now = 1700000000;
+    /** How long each stubbed transfer takes. */
+    private float $seconds = 0;
 
     public static function blockedAddresses(): array
     {
@@ -186,6 +188,74 @@ class HttpFetcherTest extends TestCase
         self::assertArrayNotHasKey(CURLOPT_RESOLVE, $this->requests[0]);
     }
 
+    /** Catches: a deadline checked only between fetches, which lets every redirect take the full 10 seconds. */
+    public function testADeadlineStopsNineSlowHopsAndShortensTheLastTimeout(): void
+    {
+        $names = [];
+        for ($hop = 0; $hop < 9; ++$hop) {
+            $names["h$hop.example"] = ['8.8.8.8'];
+            $this->responses[] = [302, ['Location: https://h'.($hop + 1).'.example/']];
+        }
+        $this->seconds = 9.5;
+        $fetcher = $this->fetcher($names);
+        $start = $this->now;
+
+        try {
+            $fetcher->within(40, static function () use ($fetcher): void {
+                foreach ([0, 3, 6] as $hop) {
+                    try {
+                        $fetcher->fetch("https://h$hop.example/");
+                    } catch (RuntimeException $error) {
+                        if ($error->getMessage() !== 'too_many_redirects') {
+                            throw $error;
+                        }
+                    }
+                }
+            });
+            self::fail('Expected the deadline to stop the hops');
+        } catch (RuntimeException $error) {
+            self::assertSame('deadline_exceeded', $error->getMessage());
+        }
+        self::assertLessThanOrEqual(40.0, $this->now - $start);
+        self::assertSame([10000, 10000, 10000, 10000, 2000], array_column($this->requests, CURLOPT_TIMEOUT_MS));
+    }
+
+    /** Catches: sleeping out the per-host gap when the deadline falls inside it. */
+    public function testADeadlineIsNotSpentWaitingForTheHostInterval(): void
+    {
+        $this->responses = [[200]];
+        $fetcher = $this->fetcher();
+
+        try {
+            $fetcher->within(1.5, static function () use ($fetcher): void {
+                $fetcher->fetch('https://rdap.example/');
+                $fetcher->fetch('https://rdap.example/');
+            });
+            self::fail('Expected the deadline to stop the second request');
+        } catch (RuntimeException $error) {
+            self::assertSame('deadline_exceeded', $error->getMessage());
+        }
+        self::assertSame([], $this->sleeps);
+        self::assertCount(1, $this->requests);
+    }
+
+    /** Catches: a deadline that outlives its work and reaches a later sweep in the same process. */
+    public function testTheDeadlineEndsWithItsWork(): void
+    {
+        $fetcher = $this->fetcher();
+        self::assertSame('done', $fetcher->within(5, static fn (): string => 'done'));
+        try {
+            $fetcher->within(5, static fn () => throw new RuntimeException('failed'));
+        } catch (RuntimeException) {
+        }
+
+        $this->now += 60;
+        $this->responses = [[200]];
+        self::assertSame(200, $fetcher->fetch('https://rdap.example/')->status);
+        self::assertSame(10, $this->requests[0][CURLOPT_TIMEOUT]);
+        self::assertArrayNotHasKey(CURLOPT_TIMEOUT_MS, $this->requests[0]);
+    }
+
     private function fetcher(array $addresses = [], ?\Closure $clock = null): HttpFetcher
     {
         $resolver = $this->createMock(Resolver::class);
@@ -199,6 +269,11 @@ class HttpFetcherTest extends TestCase
             function (array $options): int {
                 $this->requests[] = $options;
                 self::assertNotEmpty($this->responses, 'Unexpected transfer attempt');
+                $limit = ($options[CURLOPT_TIMEOUT_MS] ?? 10000) / 1000;
+                $this->now += min($this->seconds, $limit);
+                if ($this->seconds > $limit) {
+                    throw new RuntimeException('http_transfer_failed');
+                }
                 [$status, $headers, $chunks] = array_shift($this->responses) + [1 => [], 2 => []];
                 $options[CURLOPT_HEADERFUNCTION](null, "HTTP/1.1 $status\r\n");
                 foreach ($headers as $header) {
