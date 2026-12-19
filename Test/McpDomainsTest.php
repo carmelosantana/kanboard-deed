@@ -274,7 +274,7 @@ final class McpDomainsTest extends Base
     {
         $id = $this->watch('example.com', 0, 5);
         $update = $this->pdo->prepare('UPDATE deed_domains SET last_error = ?, statuses = ?, nameservers = ? WHERE id = ?');
-        $many = json_encode(array_fill(0, 80, str_repeat('é', 400)));
+        $many = json_encode(array_fill(0, 80, str_repeat('é', 300)), JSON_UNESCAPED_UNICODE);
         $update->execute(['SQLSTATE[HY000]: General error: no such table: secrets', $many, '["ns1.example.com", {"a": 1}, 7]', $id]);
         $this->signIn(Role::APP_MANAGER);
 
