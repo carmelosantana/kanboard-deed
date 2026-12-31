@@ -22,8 +22,9 @@ expiry date and assigned to the domain's assignee. Later thresholds add a commen
 later expiry, Deed comments "Renewed — registry now shows …" and closes the task. A task a person closed or deleted is
 never reopened or recreated for the same cycle.
 
-Deed finds its tasks through the task's **Reference** field (`deed:renewal:{id}`). Leave that field as it is: if it
-is changed, Deed loses track of the task and stops commenting on it.
+Deed writes `deed:renewal:{id}:{key}` in the task's **Reference** field and uses it to find a task again after a refresh
+was interrupted. Leave that field as it is. The task belongs to Kanboard, not to the person whose visit started the
+refresh, and the project's automatic actions apply to it.
 
 ## Requirements
 

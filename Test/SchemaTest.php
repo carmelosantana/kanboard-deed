@@ -6,6 +6,7 @@ use KanboardTests\units\Base;
 use PDO;
 use PDOException;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 use const Kanboard\Plugin\Deed\Schema\VERSION;
 
 require_once 'tests/units/Base.php';
@@ -19,7 +20,7 @@ class SchemaTest extends Base
     {
         $dialect = ucfirst(DB_DRIVER);
         require_once __DIR__.'/../Schema/'.$dialect.'.php';
-        $this->assertSame(1, VERSION);
+        $this->assertSame(2, VERSION);
 
         $pdo = $this->container['db']->getConnection();
         version_1($pdo);
@@ -51,6 +52,21 @@ class SchemaTest extends Base
             "INSERT INTO deed_renewals (domain_id, cycle_expires_at, task_id, thresholds_sent) VALUES (1, 1800000000, 43, '[30]')");
         $this->assertDuplicateRejected($pdo,
             "INSERT INTO deed_domains (id, name, created_by, created_at) VALUES (2, 'example.com', 2, 1700000000)");
+    }
+
+    public function testVersion2KeepsExistingRenewalsAndGivesThemNoRecoveryKey(): void
+    {
+        require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
+        $pdo = $this->container['db']->getConnection();
+        version_1($pdo);
+        $pdo->exec("INSERT INTO deed_renewals (domain_id, cycle_expires_at, task_id, thresholds_sent) VALUES (1, 1800000000, 42, '[30]')");
+
+        version_2($pdo);
+        version_2($pdo);
+
+        $renewal = $pdo->query('SELECT * FROM deed_renewals')->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame(42, (int) $renewal['task_id']);
+        $this->assertSame('', $renewal['recovery_key']);
     }
 
     private function assertDuplicateRejected(PDO $pdo, string $sql): void

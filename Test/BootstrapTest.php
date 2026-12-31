@@ -13,6 +13,7 @@ use RuntimeException;
 use Throwable;
 use TypeError;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -36,6 +37,7 @@ class BootstrapTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $this->pdo = $this->container['db']->getConnection();
         version_1($this->pdo);
+        version_2($this->pdo);
     }
 
     /** @dataProvider serviceOrders */

@@ -13,6 +13,7 @@ use KanboardTests\units\Base;
 use RuntimeException;
 use stdClass;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -28,6 +29,7 @@ class WebCronTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
+        version_2($this->container['db']->getConnection());
     }
 
     public function testDoesNothingBeforeTheConfiguredHour(): void

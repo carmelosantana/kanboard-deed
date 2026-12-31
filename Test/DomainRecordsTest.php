@@ -10,6 +10,7 @@ use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use PDO;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -31,6 +32,7 @@ class DomainRecordsTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $this->pdo = $this->container['db']->getConnection();
         version_1($this->pdo);
+        version_2($this->pdo);
         (new Plugin($this->container))->initialize();
 
         $fetcher = $this->createMock(HttpFetcher::class);

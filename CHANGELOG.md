@@ -5,6 +5,11 @@
 - Pages no longer wait for domain refreshes. With Foreman installed, a background job refreshes due domains, a few
   at a time. Without it, a page visit still starts the work, but only after the page has been sent.
 - `./cli deed:refresh` steps aside while Foreman is refreshing domains.
+- A background refresh spends at most 30 seconds on one domain. A slower one is tried again later.
+- Renewal tasks created in the background belong to Kanboard, not to the person whose visit started the refresh. Every
+  project's automatic actions apply to them.
+- After an interrupted refresh, Deed picks up only the task it made itself, in the project it was made for.
+- The renewals table gets one new column on the first page load after the update.
 
 ## 1.3.1 — 2026-12-19
 

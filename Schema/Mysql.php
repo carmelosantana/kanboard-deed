@@ -4,7 +4,7 @@ namespace Kanboard\Plugin\Deed\Schema;
 
 use PDO;
 
-const VERSION = 1;
+const VERSION = 2;
 
 function version_1(PDO $pdo): void
 {
@@ -66,4 +66,22 @@ function version_1(PDO $pdo): void
             http_status INT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         SQL);
+}
+
+/** A random key that ties an interrupted renewal to the task it created. Empty on renewals from before version 2. */
+function version_2(PDO $pdo): void
+{
+    if (!has_column($pdo, 'deed_renewals', 'recovery_key')) {
+        $pdo->exec("ALTER TABLE deed_renewals ADD COLUMN recovery_key VARCHAR(32) NOT NULL DEFAULT ''");
+    }
+}
+
+function has_column(PDO $pdo, string $table, string $column): bool
+{
+    $statement = $pdo->prepare(
+        'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+    );
+    $statement->execute([$table, $column]);
+
+    return $statement->fetchColumn() !== false;
 }

@@ -11,6 +11,7 @@ use Kanboard\Plugin\Deed\Plugin;
 use Kanboard\Plugin\Deed\Trigger\ForemanJob;
 use KanboardTests\units\Base;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -33,6 +34,7 @@ class ForemanJobTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $pdo = $this->container['db']->getConnection();
         version_1($pdo);
+        version_2($pdo);
         $this->now = (new DateTimeImmutable('2026-11-23 12:00:00Z'))->getTimestamp();
         $clock = fn (): int => $this->now;
         $this->domains = new DomainModel($pdo, $clock);

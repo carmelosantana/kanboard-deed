@@ -12,6 +12,7 @@ use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use RuntimeException;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -35,6 +36,7 @@ class RdapClientTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $pdo = $this->container['db']->getConnection();
         version_1($pdo);
+        version_2($pdo);
         $this->cache = new CacheModel($pdo);
     }
 

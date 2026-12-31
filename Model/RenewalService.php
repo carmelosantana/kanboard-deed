@@ -169,7 +169,7 @@ final class RenewalService
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $cycle) {
             // Core may have saved a task before a previous run could link it.
             if ($cycle['closed_at'] === null && (int) $cycle['task_id'] === 0) {
-                $cycle['task_id'] = $this->recoverTask((int) $cycle['id']);
+                $cycle['task_id'] = $this->recoverTask($cycle, $this->projectFor($domain));
             }
             if ($cycle['closed_at'] === null) {
                 $this->reconcileOwner((int) $cycle['task_id']);
@@ -257,13 +257,10 @@ final class RenewalService
 
     private function createCycle(array $domain, int $expiry, ?array $cycle): ?array
     {
-        $projectId = (int) $domain['project_id'];
-        if (!$this->projects->exists($projectId)) {
-            $projectId = (int) $this->config->getOption('deed_default_project_id', 0);
-            if (!$this->projects->exists($projectId)) {
-                $this->lastProblem = 'no_project';
-                return null;
-            }
+        $projectId = $this->projectFor($domain);
+        if ($projectId === 0) {
+            $this->lastProblem = 'no_project';
+            return null;
         }
 
         if ($cycle === null) {
@@ -274,17 +271,22 @@ final class RenewalService
         }
 
         $cycleId = (int) $cycle['id'];
+        // Stored before the task exists: anybody can write a task reference, so an interrupted run may only trust one
+        // that nobody could have written in advance.
+        $cycle['recovery_key'] = bin2hex(random_bytes(16));
+        $this->pdo->prepare('UPDATE deed_renewals SET recovery_key = ? WHERE id = ?')
+            ->execute([$cycle['recovery_key'], $cycleId]);
         try {
             $taskId = $this->taskCreation->create([
                 'title' => "Renew {$domain['name']} (expires ".gmdate('Y-m-d', $expiry).')',
                 'project_id' => $projectId,
                 'date_due' => $expiry,
                 'owner_id' => $this->ownerFor($projectId, (int) $domain['assignee_id']),
-                'reference' => $this->taskReference($cycleId),
+                'reference' => $this->taskReference($cycle),
             ]);
         } catch (Throwable $exception) {
             // Core inserts the task before dispatching events and running hooks.
-            $this->recoverTask($cycleId);
+            $this->recoverTask($cycle, $projectId);
             throw $exception;
         }
         if ($taskId <= 0) {
@@ -322,18 +324,37 @@ final class RenewalService
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
-    private function taskReference(int $cycleId): string
+    /** The domain's project, else the default one, or 0 when neither exists. */
+    private function projectFor(array $domain): int
     {
-        return 'deed:renewal:'.$cycleId;
+        foreach ([(int) $domain['project_id'], (int) $this->config->getOption('deed_default_project_id', 0)] as $projectId) {
+            if ($this->projects->exists($projectId)) {
+                return $projectId;
+            }
+        }
+
+        return 0;
     }
 
-    private function recoverTask(int $cycleId): int
+    private function taskReference(array $cycle): string
     {
-        $statement = $this->pdo->prepare('SELECT id FROM tasks WHERE reference = ? ORDER BY id LIMIT 1');
-        $statement->execute([$this->taskReference($cycleId)]);
+        return 'deed:renewal:'.$cycle['id'].($cycle['recovery_key'] === '' ? '' : ':'.$cycle['recovery_key']);
+    }
+
+    /**
+     * Links the task a stopped run had already saved. Its members can copy the reference to a task of their own, so
+     * only the project the task was made for counts. Without a key (before 1.4.0) nothing can be told apart.
+     */
+    private function recoverTask(array $cycle, int $projectId): int
+    {
+        if ($cycle['recovery_key'] === '' || $projectId === 0) {
+            return 0;
+        }
+        $statement = $this->pdo->prepare('SELECT id FROM tasks WHERE reference = ? AND project_id = ? ORDER BY id LIMIT 1');
+        $statement->execute([$this->taskReference($cycle), $projectId]);
         $taskId = (int) $statement->fetchColumn();
         if ($taskId > 0) {
-            $this->linkTask($cycleId, $taskId);
+            $this->linkTask((int) $cycle['id'], $taskId);
         }
         return $taskId;
     }
@@ -385,7 +406,7 @@ final class RenewalService
 
         // Retire the old recovery reference atomically with resetting the claim.
         // A retry after interrupted creation must only find the replacement task.
-        $reference = $this->taskReference((int) $cycle['id']);
+        $reference = $this->taskReference($cycle);
         $this->pdo->beginTransaction();
         try {
             $retire = $this->pdo->prepare('UPDATE tasks SET reference = ? WHERE id = ? AND reference = ? AND is_active = ?');
