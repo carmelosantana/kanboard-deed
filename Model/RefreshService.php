@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Deed\Model;
 
 use Closure;
+use Kanboard\Plugin\Deed\Client\HttpFetcher;
 use Kanboard\Plugin\Deed\Client\RdapClient;
 use PDO;
 use Throwable;
@@ -12,6 +13,8 @@ final class RefreshService
     private const DAY = 86400;
     private const BACKOFF = [3600, 21600, self::DAY];
     private const BOOTSTRAP_UNAVAILABLE = 'bootstrap_unavailable';
+    /** One domain can take a chain of slow servers. Foreman holds the job for only 60 seconds after its deadline. */
+    private const LOOKUP_SECONDS = 30;
 
     private readonly Closure $clock;
 
@@ -23,7 +26,8 @@ final class RefreshService
         private readonly RdapClient $rdap,
         private readonly int $batchSize = 25,
         private readonly ?Closure $evaluateRenewal = null,
-        ?Closure $clock = null
+        ?Closure $clock = null,
+        private readonly ?HttpFetcher $http = null
     ) {
         $this->clock = $clock ?? time(...);
     }
@@ -105,7 +109,8 @@ final class RefreshService
 
         $updated = null;
         try {
-            $result = $this->rdap->lookupDomain($domain['name'], false);
+            $lookup = fn (): array => $this->rdap->lookupDomain($domain['name'], false);
+            $result = $this->http === null ? $lookup() : $this->http->within(self::LOOKUP_SECONDS, $lookup);
             if (($result['error'] ?? null) === self::BOOTSTRAP_UNAVAILABLE) {
                 return self::BOOTSTRAP_UNAVAILABLE;
             }

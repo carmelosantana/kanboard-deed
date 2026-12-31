@@ -3,6 +3,8 @@
 namespace Kanboard\Plugin\Deed\Test;
 
 use Closure;
+use Kanboard\Plugin\Deed\Client\Resolver;
+use Kanboard\Plugin\Deed\Client\HttpFetcher;
 use Kanboard\Plugin\Deed\Client\HttpResponse;
 use Kanboard\Plugin\Deed\Client\RdapClient;
 use Kanboard\Plugin\Deed\Model\DomainModel;
@@ -14,6 +16,7 @@ use PDO;
 use PDOException;
 use RuntimeException;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -47,6 +50,7 @@ class RefreshServiceTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $this->pdo = $this->container['db']->getConnection();
         version_1($this->pdo);
+        version_2($this->pdo);
         $this->domains = new DomainModel($this->pdo, fn () => $this->now);
         $this->rdap = new class extends RdapClient {
             public array $result = [];
@@ -486,5 +490,47 @@ class RefreshServiceTest extends Base
         $this->assertInstanceOf(SnapshotModel::class, $this->container['deedSnapshotModel']);
         $this->assertSame(['refreshed' => 1, 'failed' => 0, 'skipped' => 0], $this->container['deedRefreshService']->sweep());
         $this->assertSame(['first.com'], $spy->domains);
+    }
+
+    public function testASweepNeverSpendsLongerOnOneDomainThanForemanAllows(): void
+    {
+        $now = 1_800_000_000.0;
+        $requests = 0;
+        // A chain of slow registry servers, each one just inside the limit for a single request.
+        $http = new HttpFetcher('test', '', new class extends Resolver {
+            public function resolve(string $host): array
+            {
+                return ['93.184.216.34'];
+            }
+        }, static function () use (&$now, &$requests): int {
+            ++$requests;
+            $now += 9;
+
+            return 200;
+        }, static function () use (&$now): float {
+            return $now;
+        }, static function (float $seconds) use (&$now): void {
+            $now += $seconds;
+        });
+        (new Plugin($this->container))->initialize();
+        $this->container['deedHttp'] = $http;
+        $rdap = $this->createMock(RdapClient::class);
+        $rdap->method('lookupDomain')->willReturnCallback(static function () use ($http): array {
+            for ($hop = 0; $hop < 12; ++$hop) {
+                $http->fetch('https://registry-'.$hop.'.example/domain');
+            }
+
+            return ['status' => 'not_found'];
+        });
+        $this->container['deedRdap'] = $rdap;
+        $id = $this->domains->create('slow.com', 1);
+        $started = $now;
+
+        $this->assertSame(['refreshed' => 0, 'failed' => 1, 'skipped' => 0], $this->container['deedRefreshService']->sweep());
+
+        // Foreman holds the job for its deadline plus 60 seconds. The last request may end a little over.
+        $this->assertLessThanOrEqual(40, $now - $started);
+        $this->assertLessThan(12, $requests);
+        $this->assertSame('deadline_exceeded', $this->domains->get($id)['last_error']);
     }
 }

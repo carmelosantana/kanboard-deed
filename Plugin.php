@@ -77,7 +77,8 @@ class Plugin extends Base
                 $batchSize < 1 ? 25 : min($batchSize, 200),
                 static function (array $domain, int $now) use ($container): void {
                     $container['deedRenewalService']->evaluate($domain, $now);
-                }
+                },
+                http: $container['deedHttp']
             );
         };
 

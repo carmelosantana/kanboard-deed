@@ -50,7 +50,7 @@ final class WebCron extends Base
             return false;
         }
 
-        $this->deedRefreshService->sweep(null, $this->budget());
+        (new SystemContext($this->container))->run(fn () => $this->deedRefreshService->sweep(null, $this->budget()));
 
         return true;
     }

@@ -7,6 +7,7 @@ use KanboardTests\units\Base;
 use stdClass;
 use Symfony\Component\Console\Tester\CommandTester;
 use function Kanboard\Plugin\Deed\Schema\version_1;
+use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -22,6 +23,7 @@ class RefreshCommandTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
+        version_2($this->container['db']->getConnection());
         (new Plugin($this->container))->initialize();
         $this->command = new CommandTester($this->container['cli']->find('deed:refresh'));
     }
@@ -88,6 +90,17 @@ class RefreshCommandTest extends Base
         $this->assertSame(0, $this->command->execute([]));
         $this->assertSame("Refreshed 1, failed 0, skipped 0\n", $this->command->getDisplay(true));
         $this->assertSame(['deed.refresh', 'deed.refresh'], $foreman->asked);
+    }
+
+    public function testTheSweepEndsBeforeForemansLeaseDoes(): void
+    {
+        $service = $this->getMockBuilder(stdClass::class)->addMethods(['sweep'])->getMock();
+        // Foreman's lease lasts 3600 seconds, and the last lookup may still take half a minute.
+        $service->expects($this->once())->method('sweep')->with(null, $this->lessThanOrEqual(3500))
+            ->willReturn(['refreshed' => 1, 'failed' => 0, 'skipped' => 0]);
+        $this->container['deedRefreshService'] = $service;
+
+        $this->assertSame(0, $this->command->execute([]));
     }
 }
 

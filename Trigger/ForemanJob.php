@@ -54,7 +54,9 @@ final class ForemanJob
         }
 
         // Foreman runs its jobs one after the other, so this one never takes the whole tick.
-        $counts = $this->container['deedRefreshService']->sweep(null, max(1, min($webCron->budget(), $deadline - $now)));
+        $budget = max(1, min($webCron->budget(), $deadline - $now));
+        $counts = (new SystemContext($this->container))
+            ->run(fn (): array => $this->container['deedRefreshService']->sweep(null, $budget));
         // Counted against the same moment: a domain that was checked is no longer due then.
         $left = $this->countDue($now);
         if ($left >= $due) {

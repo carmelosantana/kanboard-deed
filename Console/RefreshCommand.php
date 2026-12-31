@@ -13,6 +13,9 @@ use Throwable;
 
 final class RefreshCommand extends BaseCommand
 {
+    /** Foreman's lease lasts an hour, and the last lookup still has to fit in it. */
+    private const BUDGET_SECONDS = 3000;
+
     protected function configure(): void
     {
         $this->setName('deed:refresh')
@@ -70,7 +73,7 @@ final class RefreshCommand extends BaseCommand
     /** @return array{refreshed: int, failed: int, skipped: int} */
     private function sweep(): array
     {
-        $sweep = fn (): array => $this->deedRefreshService->sweep();
+        $sweep = fn (): array => $this->deedRefreshService->sweep(null, self::BUDGET_SECONDS);
 
         return isset($this->container['foreman'])
             ? $this->container['foreman']->withLease(ForemanJob::ID, $sweep)
