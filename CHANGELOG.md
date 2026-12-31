@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 — unreleased
+## 1.4.0 — 2026-12-31
 
 - Pages no longer wait for domain refreshes. With Foreman installed, a background job refreshes due domains, a few
   at a time. Without it, a page visit still starts the work, but only after the page has been sent.
