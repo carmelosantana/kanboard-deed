@@ -2,6 +2,7 @@
 
 namespace Kanboard\Plugin\Deed\Test;
 
+use Kanboard\Model\TaskModel;
 use Kanboard\Plugin\Deed\Model\RenewalService;
 use Kanboard\Plugin\Deed\Plugin;
 use Kanboard\Subscriber\ProjectDailySummarySubscriber;
@@ -9,6 +10,7 @@ use KanboardTests\units\Base;
 use Kanboard\Core\Security\Role;
 use PDO;
 use RuntimeException;
+use SimpleQueue\Queue;
 use function Kanboard\Plugin\Deed\Schema\version_1;
 
 require_once 'tests/units/Base.php';
@@ -530,33 +532,149 @@ class RenewalServiceTest extends Base
         }
     }
 
-    public function testAFailureAfterSavingLinksOnlyTheTaskThisRunMade(): void
+    public static function substitutes(): iterable
+    {
+        yield 'a task saved just before it, with the reference copied over' => [false];
+        yield 'a new task with its reference, which is then taken off the real one' => [true];
+    }
+
+    /**
+     * Other people's requests run at the same time, and everybody in the project can read and edit a task reference.
+     * The hooks only put their writes at the worst moments.
+     * @dataProvider substitutes
+     */
+    public function testAFailureAfterSavingLinksTheTaskThisRunMade(bool $replaced): void
     {
         $domain = $this->watch($this->project);
-        $elsewhere = $this->container['projectModel']->create(['name' => 'Somebody else']);
-        $older = $this->newTask($this->project);
-        $made = null;
-        $this->container['hook']->on('model:task:creation:aftersave', function ($id) use (&$made, $older, $elsewhere): void {
-            if ($made !== null) {
+        $made = $substitute = null;
+        $this->container['hook']->on('model:task:creation:prepare', function (array &$values) use (&$substitute): void {
+            if ($substitute === null && str_starts_with($values['reference'] ?? '', 'deed:')) {
+                $substitute = 0;
+                $substitute = $this->newTask($this->project);
+            }
+        });
+        $this->container['hook']->on('model:task:creation:aftersave', function ($id) use (&$made, &$substitute, $replaced): void {
+            $reference = $this->container['taskFinderModel']->getById($id)['reference'];
+            if ($made !== null || !str_starts_with($reference, 'deed:')) {
                 return;
             }
             $made = (int) $id;
-            // The reference is visible as soon as the task is saved.
-            $reference = $this->container['taskFinderModel']->getById($made)['reference'];
-            $this->copyReference($older, $reference);
-            $this->newTask($elsewhere, $reference);
+            if ($replaced) {
+                $substitute = $this->newTask($this->project, $reference);
+                $this->copyReference($made, 'edited');
+            } else {
+                $this->copyReference($substitute, $reference);
+            }
             throw new RuntimeException('Task hook failed after saving');
         });
 
-        try {
-            $this->evaluate($domain, 30);
-            $this->fail('Expected the task hook to interrupt evaluation');
-        } catch (RuntimeException $exception) {
-            $this->assertSame('Task hook failed after saving', $exception->getMessage());
-        }
-
+        $this->assertInterrupted('Task hook failed after saving', $domain, 14);
         $this->assertNotNull($made);
+        $this->assertNotNull($substitute);
         $this->assertSame($made, (int) $this->cycles()[0]['task_id']);
+
+        $this->evaluate($domain, 14);
+        $domain['registry_expires_at'] += 365 * self::DAY;
+        $domain['registrar_expires_at'] += 365 * self::DAY;
+        $this->evaluate($domain, 7);
+        $this->assertTrue($this->container['taskStatusModel']->isClosed($made));
+        $this->assertTrue($this->container['taskStatusModel']->isOpen($substitute));
+        $this->assertSame([], $this->comments($substitute));
+    }
+
+    public function testAFailingEventListenerDoesNotCauseASecondTask(): void
+    {
+        $domain = $this->watch($this->project);
+        $this->container['dispatcher']->addListener(TaskModel::EVENT_CREATE_UPDATE, static function (): void {
+            throw new RuntimeException('Listener failed');
+        });
+
+        $this->assertInterrupted('Listener failed', $domain, 30);
+        $taskId = (int) $this->cycles()[0]['task_id'];
+        $this->assertGreaterThan(0, $taskId);
+
+        $this->evaluate($domain, 14);
+        $this->assertSame(1, $this->taskCount());
+        $this->assertSame(['Expires in 14 days.'], $this->comments($taskId));
+    }
+
+    /** An automatic action can duplicate the new task at once. The copy has the same reference. */
+    public function testACopyMadeByAnAutomaticActionIsNotTheRenewal(): void
+    {
+        $domain = $this->watch($this->project);
+        $copy = null;
+        $this->container['dispatcher']->addListener(TaskModel::EVENT_CREATE, function ($event) use (&$copy): void {
+            if ($copy === null) {
+                $copy = 0;
+                $copy = (int) $this->container['taskDuplicationModel']->duplicate($event['task']['id']);
+                throw new RuntimeException('Action failed');
+            }
+        });
+
+        $this->assertInterrupted('Action failed', $domain, 30);
+        $made = (int) $this->cycles()[0]['task_id'];
+
+        $this->assertGreaterThan(0, $copy);
+        $this->assertSame(
+            $this->container['taskFinderModel']->getById($made)['reference'],
+            $this->container['taskFinderModel']->getById($copy)['reference']
+        );
+        $this->assertLessThan($copy, $made);
+    }
+
+    /** With a job queue, another process announces the task, so nothing vouches for its number here. */
+    public function testWithoutAnAnnouncementOnlyAFinishedCreationIsLinked(): void
+    {
+        $this->container['queueManager']->setQueue($this->createMock(Queue::class));
+        $domain = $this->watch($this->project);
+        $fail = true;
+        $this->container['hook']->on('model:task:creation:aftersave', static function () use (&$fail): void {
+            if ($fail) {
+                throw new RuntimeException('Task hook failed after saving');
+            }
+        });
+        $this->assertInterrupted('Task hook failed after saving', $domain, 30);
+        $this->assertSame(0, (int) $this->cycles()[0]['task_id']);
+
+        $fail = false;
+        $this->evaluate($domain, 30);
+        $this->assertSame(2, $this->taskCount());
+        $this->assertSame((int) $this->pdo->query('SELECT MAX(id) FROM tasks')->fetchColumn(), (int) $this->cycles()[0]['task_id']);
+    }
+
+    public function testNoListenerStaysBehind(): void
+    {
+        $count = fn (): int => count($this->container['dispatcher']->getListeners(TaskModel::EVENT_CREATE_UPDATE));
+        $before = $count();
+        $domain = $this->watch($this->project);
+        $this->interruptBeforeTheTaskIsSaved($domain);
+        $this->assertSame($before, $count());
+
+        $this->evaluate($domain, 30);
+        $this->assertSame($before, $count());
+    }
+
+    private function interruptBeforeTheTaskIsSaved(array $domain): void
+    {
+        $fail = true;
+        $this->container['hook']->on('model:task:creation:prepare', static function () use (&$fail): void {
+            if ($fail) {
+                throw new RuntimeException('interrupted');
+            }
+        });
+        $this->assertInterrupted('interrupted', $domain, 30);
+        $fail = false;
+    }
+
+    private function assertInterrupted(string $message, array $domain, int $days): void
+    {
+        try {
+            $this->evaluate($domain, $days);
+        } catch (RuntimeException $exception) {
+            $this->assertSame($message, $exception->getMessage());
+            return;
+        }
+        $this->fail('Expected the evaluation to be interrupted');
     }
 
     public function testEachRenewalTaskHasAReferenceNobodyCanGuess(): void

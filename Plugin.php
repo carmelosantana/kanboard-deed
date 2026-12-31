@@ -64,6 +64,7 @@ class Plugin extends Base
             $container['taskCreationModel'],
             $container['taskStatusModel'],
             $container['commentModel'],
+            $container['dispatcher'],
             $container['projectPermissionModel']
         );
         $this->container['deedRefreshService'] = static function ($container): RefreshService {

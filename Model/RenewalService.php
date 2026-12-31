@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Deed\Model;
 
 use Closure;
+use Kanboard\Event\TaskEvent;
 use Kanboard\Model\CommentModel;
 use Kanboard\Model\ConfigModel;
 use Kanboard\Model\ProjectModel;
@@ -14,7 +15,7 @@ use Kanboard\Plugin\Deed\Client\RdapClient;
 use PDO;
 use PDOException;
 use RuntimeException;
-use Throwable;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 final class RenewalService
 {
@@ -34,6 +35,7 @@ final class RenewalService
         private readonly TaskCreationModel $taskCreation,
         private readonly TaskStatusModel $taskStatus,
         private readonly CommentModel $comments,
+        private readonly EventDispatcherInterface $dispatcher,
         private readonly ?ProjectPermissionModel $permissions = null
     ) {
         $this->driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
@@ -225,27 +227,12 @@ final class RenewalService
             }
         }
 
-        $cycleId = (int) $cycle['id'];
-        $reference = 'deed:renewal:'.$cycleId.':'.bin2hex(random_bytes(16));
-        $newestTaskId = (int) $this->pdo->query('SELECT MAX(id) FROM tasks')->fetchColumn();
-        try {
-            $taskId = $this->taskCreation->create([
-                'title' => "Renew {$domain['name']} (expires ".gmdate('Y-m-d', $expiry).')',
-                'project_id' => $projectId,
-                'date_due' => $expiry,
-                'owner_id' => $this->ownerFor($projectId, (int) $domain['assignee_id']),
-                'reference' => $reference,
-            ]);
-        } catch (Throwable $exception) {
-            // Core inserts the task before dispatching events and running hooks.
-            $this->linkSavedTask($cycleId, $reference, $projectId, $newestTaskId);
-            throw $exception;
-        }
-        if ($taskId <= 0) {
-            throw new RuntimeException('Could not create Deed renewal task');
-        }
-
-        $this->linkTask($cycleId, $taskId);
+        $taskId = $this->createTask((int) $cycle['id'], [
+            'title' => "Renew {$domain['name']} (expires ".gmdate('Y-m-d', $expiry).')',
+            'project_id' => $projectId,
+            'date_due' => $expiry,
+            'owner_id' => $this->ownerFor($projectId, (int) $domain['assignee_id']),
+        ]);
         $cycle['task_id'] = $taskId;
         return $cycle;
     }
@@ -277,19 +264,33 @@ final class RenewalService
     }
 
     /**
-     * Links the task this run saved before something else failed. Everybody in the project can read the reference and
-     * copy it, so only a task made since this run began counts, and a later run never looks for one.
+     * Creates the cycle's task and links it. Hooks and listeners can fail after core has saved the task, and it must not
+     * be created again tomorrow, so the link is made as soon as core announces it here, before anybody else hears of it.
+     * Nothing ever looks a task up by its reference: everybody in the project can edit that.
      */
-    private function linkSavedTask(int $cycleId, string $reference, int $projectId, int $newestTaskId): void
+    private function createTask(int $cycleId, array $values): int
     {
-        $statement = $this->pdo->prepare(
-            'SELECT id FROM tasks WHERE reference = ? AND project_id = ? AND id > ? ORDER BY id LIMIT 1'
-        );
-        $statement->execute([$reference, $projectId, $newestTaskId]);
-        $taskId = (int) $statement->fetchColumn();
-        if ($taskId > 0) {
-            $this->linkTask($cycleId, $taskId);
+        $values['reference'] = 'deed:renewal:'.$cycleId.':'.bin2hex(random_bytes(16));
+        $announced = false;
+        $link = function (TaskEvent $event) use (&$announced, $cycleId, $values): void {
+            // Only the first: an automatic action can copy the task, with its reference.
+            if (!$announced && $event['task']['reference'] === $values['reference']) {
+                $announced = true;
+                $this->linkTask($cycleId, (int) $event['task']['id']);
+            }
+        };
+        $this->dispatcher->addListener(TaskModel::EVENT_CREATE_UPDATE, $link, PHP_INT_MAX);
+        try {
+            $taskId = $this->taskCreation->create($values);
+        } finally {
+            $this->dispatcher->removeListener(TaskModel::EVENT_CREATE_UPDATE, $link);
         }
+        if ($taskId <= 0) {
+            throw new RuntimeException('Could not create Deed renewal task');
+        }
+        $this->linkTask($cycleId, $taskId);
+
+        return $taskId;
     }
 
     private function linkTask(int $cycleId, int $taskId): void
