@@ -11,7 +11,7 @@ use Kanboard\Core\Security\Role;
  *
  * Deed creates, comments on and closes renewal tasks in the linked project (or the default one), so every
  * rule is about write access there: app admins may write anywhere, others need a built-in project manager or
- * member role. Custom project roles can forbid creating or closing tasks, so they count as read-only.
+ * member role. A domain without a project counts as one in the default project. Custom project roles can forbid creating or closing tasks, so they count as read-only.
  */
 final class DomainAssignment extends Base
 {
@@ -29,6 +29,12 @@ final class DomainAssignment extends Base
         );
     }
 
+    /** What a form offers: those projects, and 0 for none when the user may also write to the default project. */
+    public function choices(int $userId, bool $isAdmin): array
+    {
+        return ($this->canWriteRenewals(0, $userId, $isAdmin) ? [0 => t('None')] : []) + $this->projects($userId, $isAdmin);
+    }
+
     public function assignees(): array
     {
         return $this->userModel->getActiveUsersList();
@@ -36,13 +42,16 @@ final class DomainAssignment extends Base
 
     /**
      * Null when the user may link the domain to $projectId with $assigneeId, else what is wrong:
-     * 'project' (not writable; keeping the current project needs write access to it too),
+     * 'project' (not writable, nor is the default project for 0; keeping the current project needs write access too),
      * 'assignee' (not an active user) or 'member' (cannot hold a task in that project).
      */
     public function check(int $userId, bool $isAdmin, int $currentProjectId, int $projectId, int $assigneeId): ?string
     {
         if ($projectId !== 0 && !isset($this->projects($userId, $isAdmin)[$projectId])
             && !($projectId === $currentProjectId && $this->canWriteProject($projectId, $userId, $isAdmin))) {
+            return 'project';
+        }
+        if (!$this->canWriteRenewals($projectId, $userId, $isAdmin)) {
             return 'project';
         }
         if ($assigneeId !== 0 && !isset($this->assignees()[$assigneeId])) {
@@ -61,22 +70,21 @@ final class DomainAssignment extends Base
      */
     public function canRefresh(array $domain, int $userId, bool $isAdmin): bool
     {
-        $projectIds = $this->deedRenewalService->projectIdsWithOpenTasks((int) $domain['id']);
-        $projectId = (int) $domain['project_id'];
-        if (!$this->projectModel->exists($projectId)) {
-            $projectId = (int) $this->configModel->getOption('deed_default_project_id', 0);
-        }
-        if ($this->projectModel->exists($projectId)) {
-            $projectIds[] = $projectId;
-        }
-
-        foreach (array_unique($projectIds) as $id) {
+        foreach ($this->deedRenewalService->projectIdsWithOpenTasks((int) $domain['id']) as $id) {
             if (!$this->canWriteProject($id, $userId, $isAdmin)) {
                 return false;
             }
         }
 
-        return true;
+        return $this->canWriteRenewals((int) $domain['project_id'], $userId, $isAdmin);
+    }
+
+    /** Whether the user may write where a domain linked to $projectId gets its renewal tasks, if anywhere. */
+    private function canWriteRenewals(int $projectId, int $userId, bool $isAdmin): bool
+    {
+        $target = $this->deedRenewalService->projectIdFor($projectId);
+
+        return $target === 0 || $this->canWriteProject($target, $userId, $isAdmin);
     }
 
     private function canWriteProject(int $projectId, int $userId, bool $isAdmin): bool

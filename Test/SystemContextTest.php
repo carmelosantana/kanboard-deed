@@ -3,7 +3,9 @@
 namespace Kanboard\Plugin\Deed\Test;
 
 use DateTimeImmutable;
+use Kanboard\Action\Base as Action;
 use Kanboard\Core\Security\Role;
+use Kanboard\Model\ActionModel;
 use Kanboard\Model\TaskModel;
 use Kanboard\Plugin\Deed\Trigger\ForemanJob;
 use Kanboard\Plugin\Deed\Trigger\SystemContext;
@@ -11,7 +13,6 @@ use Kanboard\Plugin\Deed\Trigger\WebCron;
 use KanboardTests\units\Base;
 use RuntimeException;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -106,12 +107,72 @@ class SystemContextTest extends Base
         $this->assertSame($this->visitor, (int) $this->container['userSession']->getId());
     }
 
+    /** The database can fail at any moment. The rest of the request must still be the visitor's. */
+    public function testTheVisitorIsBackWhenTheSystemsAutomaticActionsCannotBeLoaded(): void
+    {
+        $session = $this->container['userSession'];
+        $before = $this->actionListeners();
+        $this->assertNotSame([], $before);
+        $this->breakActions(failing: 'getAll');
+
+        try {
+            (new SystemContext($this->container))->run(fn () => $this->fail('The work must not start.'));
+            $this->fail('The failure should reach the caller.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('database gone', $exception->getMessage());
+        }
+
+        $this->assertSame($session, $this->container['userSession']);
+        $this->assertSame($before, $this->actionListeners());
+    }
+
+    public function testTheVisitorsOwnAutomaticActionsComeBackWithoutAskingTheDatabase(): void
+    {
+        $session = $this->container['userSession'];
+        $before = $this->actionListeners();
+        $this->breakActions(failing: 'getAllByUser');
+
+        $this->assertSame('result', (new SystemContext($this->container))->run(function () use ($before): string {
+            $this->assertNotSame($before, $this->actionListeners());
+
+            return 'result';
+        }));
+
+        $this->assertSame($session, $this->container['userSession']);
+        $this->assertSame($before, $this->actionListeners(), 'The very same listeners, and none of the system\'s.');
+    }
+
+    private function actionListeners(): array
+    {
+        $found = [];
+        foreach ($this->container['dispatcher']->getListeners() as $event => $listeners) {
+            foreach ($listeners as $listener) {
+                if (is_array($listener) && $listener[0] instanceof Action) {
+                    $found[] = [$event, $listener];
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    private function breakActions(string $failing): void
+    {
+        $model = $this->createMock(ActionModel::class);
+        foreach (['getAll', 'getAllByUser'] as $method) {
+            $call = $model->method($method);
+            $method === $failing ? $call->willThrowException(new RuntimeException('database gone')) : $call->willReturn([]);
+        }
+
+        unset($this->container['actionModel']);
+        $this->container['actionModel'] = $model;
+    }
+
     public function testBothBackgroundTriggersSweepAsTheSystem(): void
     {
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $pdo = $this->container['db']->getConnection();
         version_1($pdo);
-        version_2($pdo);
         $pdo->exec("INSERT INTO deed_domains (name, created_by, created_at) VALUES ('example.com', 1, 0)");
         $this->container['deedRefreshService'] = $service = new class($this->container) {
             public array $seen = [];

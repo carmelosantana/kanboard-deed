@@ -7,13 +7,13 @@ use Kanboard\Plugin\Deed\Client\RdapClient;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Model\RefreshService;
 use Kanboard\Plugin\Deed\Model\SnapshotModel;
+use Kanboard\Plugin\Deed\Model\SweepRunning;
 use Kanboard\Plugin\Deed\Plugin;
 use Kanboard\Plugin\Deed\Trigger\WebCron;
 use KanboardTests\units\Base;
 use RuntimeException;
 use stdClass;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -29,7 +29,6 @@ class WebCronTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
-        version_2($this->container['db']->getConnection());
     }
 
     public function testDoesNothingBeforeTheConfiguredHour(): void
@@ -196,6 +195,18 @@ class WebCronTest extends Base
 
         $deferred[0]();
         $this->assertSame(['response sent'], $steps);
+    }
+
+    public function testASweepThatIsStillRunningIsNoError(): void
+    {
+        (new Plugin($this->container))->initialize();
+        $this->container['configModel']->save(['deed_refresh_hour' => '0']);
+        $this->container['deedDomainModel']->create('example.com', 1);
+        $service = $this->getMockBuilder(stdClass::class)->addMethods(['sweep'])->getMock();
+        $service->expects($this->once())->method('sweep')->willThrowException(new SweepRunning());
+        $this->container['deedRefreshService'] = $service;
+
+        $this->assertFalse((new WebCron($this->container))->maybeRun());
     }
 
     /**

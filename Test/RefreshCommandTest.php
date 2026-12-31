@@ -2,12 +2,12 @@
 
 namespace Kanboard\Plugin\Deed\Test;
 
+use Kanboard\Plugin\Deed\Model\SweepRunning;
 use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use stdClass;
 use Symfony\Component\Console\Tester\CommandTester;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -23,7 +23,6 @@ class RefreshCommandTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
-        version_2($this->container['db']->getConnection());
         (new Plugin($this->container))->initialize();
         $this->command = new CommandTester($this->container['cli']->find('deed:refresh'));
     }
@@ -90,6 +89,16 @@ class RefreshCommandTest extends Base
         $this->assertSame(0, $this->command->execute([]));
         $this->assertSame("Refreshed 1, failed 0, skipped 0\n", $this->command->getDisplay(true));
         $this->assertSame(['deed.refresh', 'deed.refresh'], $foreman->asked);
+    }
+
+    public function testASweepThatIsStillRunningIsLeftAlone(): void
+    {
+        $service = $this->getMockBuilder(stdClass::class)->addMethods(['sweep'])->getMock();
+        $service->expects($this->once())->method('sweep')->willThrowException(new SweepRunning());
+        $this->container['deedRefreshService'] = $service;
+
+        $this->assertSame(0, $this->command->execute([]));
+        $this->assertSame("Another refresh is still running. Nothing was done here.\n", $this->command->getDisplay(true));
     }
 
     public function testTheSweepEndsBeforeForemansLeaseDoes(): void

@@ -22,10 +22,9 @@ final class RenewalService
     private const DEFAULT_THRESHOLDS = [30, 14, 7];
     private const EXPIRY_CHANGED = 'expiry_changed';
     private const EXPIRY_CHANGED_COMMENT = 'Expiry changed — registry now shows ';
-    private const POSTGRES_LOCK_NAMESPACE = 0x44454544; // DEED
-    private const MYSQL_LOCK_KEY = "CONCAT('deed:', LEFT(SHA2(DATABASE(), 256), 40), ':', ?)";
 
     private readonly string $driver;
+    private readonly Locks $locks;
     private ?string $lastProblem = null;
 
     public function __construct(
@@ -38,6 +37,7 @@ final class RenewalService
         private readonly ?ProjectPermissionModel $permissions = null
     ) {
         $this->driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $this->locks = new Locks($pdo);
     }
 
     public function lastProblem(): ?string
@@ -76,6 +76,18 @@ final class RenewalService
         return array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
     }
 
+    /** Where a domain linked to $projectId gets its renewal tasks: there, else in the default project. 0 for nowhere. */
+    public function projectIdFor(int $projectId): int
+    {
+        foreach ([$projectId, (int) $this->config->getOption('deed_default_project_id', 0)] as $id) {
+            if ($this->projects->exists($id)) {
+                return $id;
+            }
+        }
+
+        return 0;
+    }
+
     public function evaluate(array $domain, int $now): void
     {
         $this->lastProblem = null;
@@ -84,9 +96,8 @@ final class RenewalService
             return;
         }
 
-        // Core event subscribers can commit the shared PDO transaction. Use locks
-        // that survive core writes so concurrent evaluations cannot both retry a claim.
-        $release = $this->acquireLock((int) $domain['id']);
+        // Concurrent evaluations must not both retry a claim.
+        $release = $this->locks->renewals((int) $domain['id']);
         try {
             if ($this->isCurrentDomain($domain)) {
                 $this->evaluateCycles($domain, $now, $expiry);
@@ -94,58 +105,6 @@ final class RenewalService
         } finally {
             $release();
         }
-    }
-
-    private function acquireLock(int $domainId): Closure
-    {
-        if ($this->driver === 'sqlite') {
-            $path = $this->pdo->query('PRAGMA database_list')->fetch(PDO::FETCH_ASSOC)['file'];
-            if ($path === '') {
-                // Kanboard's in-memory SQLite database is private to this connection.
-                return static function (): void {};
-            }
-            $lock = fopen($path.'.deed-renewals.lock', 'c');
-            if ($lock === false || !flock($lock, LOCK_EX)) {
-                if (is_resource($lock)) {
-                    fclose($lock);
-                }
-                throw new RuntimeException('Could not lock Deed renewals');
-            }
-            return static function () use ($lock): void {
-                fclose($lock);
-            };
-        }
-
-        if ($this->driver === 'mysql') {
-            $statement = $this->pdo->prepare('SELECT GET_LOCK('.self::MYSQL_LOCK_KEY.', 10)');
-            $statement->execute([$domainId]);
-            if ((int) $statement->fetchColumn() !== 1) {
-                throw new RuntimeException('Could not lock Deed renewals');
-            }
-            $unlock = 'SELECT RELEASE_LOCK('.self::MYSQL_LOCK_KEY.')';
-        } else {
-            $key = self::POSTGRES_LOCK_NAMESPACE.', ?';
-            $statement = $this->pdo->prepare("SELECT CASE WHEN pg_try_advisory_lock($key) THEN 1 ELSE 0 END");
-            $deadline = hrtime(true) + 10_000_000_000;
-            do {
-                $statement->execute([$domainId]);
-                if ((int) $statement->fetchColumn() === 1) {
-                    return function () use ($key, $domainId): void {
-                        $this->pdo->prepare("SELECT pg_advisory_unlock($key)")->execute([$domainId]);
-                    };
-                }
-                $remaining = $deadline - hrtime(true);
-                if ($remaining <= 0) {
-                    break;
-                }
-                usleep((int) min(50_000, intdiv($remaining, 1000)));
-            } while (hrtime(true) < $deadline);
-            throw new RuntimeException('Could not lock Deed renewals');
-        }
-
-        return function () use ($unlock, $domainId): void {
-            $this->pdo->prepare($unlock)->execute([$domainId]);
-        };
     }
 
     private function isCurrentDomain(array $domain): bool
@@ -167,10 +126,6 @@ final class RenewalService
         $current = null;
         $notFound = $domain['status'] === 'not_found';
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $cycle) {
-            // Core may have saved a task before a previous run could link it.
-            if ($cycle['closed_at'] === null && (int) $cycle['task_id'] === 0) {
-                $cycle['task_id'] = $this->recoverTask($cycle, $this->projectFor($domain));
-            }
             if ($cycle['closed_at'] === null) {
                 $this->reconcileOwner((int) $cycle['task_id']);
             }
@@ -257,7 +212,7 @@ final class RenewalService
 
     private function createCycle(array $domain, int $expiry, ?array $cycle): ?array
     {
-        $projectId = $this->projectFor($domain);
+        $projectId = $this->projectIdFor((int) $domain['project_id']);
         if ($projectId === 0) {
             $this->lastProblem = 'no_project';
             return null;
@@ -271,22 +226,19 @@ final class RenewalService
         }
 
         $cycleId = (int) $cycle['id'];
-        // Stored before the task exists: anybody can write a task reference, so an interrupted run may only trust one
-        // that nobody could have written in advance.
-        $cycle['recovery_key'] = bin2hex(random_bytes(16));
-        $this->pdo->prepare('UPDATE deed_renewals SET recovery_key = ? WHERE id = ?')
-            ->execute([$cycle['recovery_key'], $cycleId]);
+        $reference = 'deed:renewal:'.$cycleId.':'.bin2hex(random_bytes(16));
+        $newestTaskId = (int) $this->pdo->query('SELECT MAX(id) FROM tasks')->fetchColumn();
         try {
             $taskId = $this->taskCreation->create([
                 'title' => "Renew {$domain['name']} (expires ".gmdate('Y-m-d', $expiry).')',
                 'project_id' => $projectId,
                 'date_due' => $expiry,
                 'owner_id' => $this->ownerFor($projectId, (int) $domain['assignee_id']),
-                'reference' => $this->taskReference($cycle),
+                'reference' => $reference,
             ]);
         } catch (Throwable $exception) {
             // Core inserts the task before dispatching events and running hooks.
-            $this->recoverTask($cycle, $projectId);
+            $this->linkSavedTask($cycleId, $reference, $projectId, $newestTaskId);
             throw $exception;
         }
         if ($taskId <= 0) {
@@ -324,39 +276,20 @@ final class RenewalService
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
-    /** The domain's project, else the default one, or 0 when neither exists. */
-    private function projectFor(array $domain): int
-    {
-        foreach ([(int) $domain['project_id'], (int) $this->config->getOption('deed_default_project_id', 0)] as $projectId) {
-            if ($this->projects->exists($projectId)) {
-                return $projectId;
-            }
-        }
-
-        return 0;
-    }
-
-    private function taskReference(array $cycle): string
-    {
-        return 'deed:renewal:'.$cycle['id'].($cycle['recovery_key'] === '' ? '' : ':'.$cycle['recovery_key']);
-    }
-
     /**
-     * Links the task a stopped run had already saved. Its members can copy the reference to a task of their own, so
-     * only the project the task was made for counts. Without a key (before 1.4.0) nothing can be told apart.
+     * Links the task this run saved before something else failed. Everybody in the project can read the reference and
+     * copy it, so only a task made since this run began counts, and a later run never looks for one.
      */
-    private function recoverTask(array $cycle, int $projectId): int
+    private function linkSavedTask(int $cycleId, string $reference, int $projectId, int $newestTaskId): void
     {
-        if ($cycle['recovery_key'] === '' || $projectId === 0) {
-            return 0;
-        }
-        $statement = $this->pdo->prepare('SELECT id FROM tasks WHERE reference = ? AND project_id = ? ORDER BY id LIMIT 1');
-        $statement->execute([$this->taskReference($cycle), $projectId]);
+        $statement = $this->pdo->prepare(
+            'SELECT id FROM tasks WHERE reference = ? AND project_id = ? AND id > ? ORDER BY id LIMIT 1'
+        );
+        $statement->execute([$reference, $projectId, $newestTaskId]);
         $taskId = (int) $statement->fetchColumn();
         if ($taskId > 0) {
-            $this->linkTask((int) $cycle['id'], $taskId);
+            $this->linkTask($cycleId, $taskId);
         }
-        return $taskId;
     }
 
     private function linkTask(int $cycleId, int $taskId): void
@@ -404,25 +337,14 @@ final class RenewalService
             }
         }
 
-        // Retire the old recovery reference atomically with resetting the claim.
-        // A retry after interrupted creation must only find the replacement task.
-        $reference = $this->taskReference($cycle);
-        $this->pdo->beginTransaction();
-        try {
-            $retire = $this->pdo->prepare('UPDATE tasks SET reference = ? WHERE id = ? AND reference = ? AND is_active = ?');
-            $retire->execute([$reference.':superseded:'.$taskId, $taskId, $reference, TaskModel::STATUS_CLOSED]);
-            if ($retire->rowCount() === 0) {
-                $this->pdo->commit();
-                return $cycle;
-            }
-            $this->pdo->prepare('UPDATE deed_renewals SET closed_at = NULL, task_id = 0, thresholds_sent = ? WHERE id = ?')
-                ->execute(['[]', $cycle['id']]);
-            $this->pdo->commit();
-        } catch (Throwable $exception) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $exception;
+        // One statement, so a task somebody reopens or removes right now keeps its cycle closed.
+        $statement = $this->pdo->prepare(
+            'UPDATE deed_renewals SET closed_at = NULL, task_id = 0, thresholds_sent = ?
+             WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND is_active = ?)'
+        );
+        $statement->execute(['[]', $cycle['id'], $taskId, TaskModel::STATUS_CLOSED]);
+        if ($statement->rowCount() === 0) {
+            return $cycle;
         }
 
         return array_replace($cycle, ['closed_at' => null, 'task_id' => 0, 'thresholds_sent' => '[]']);

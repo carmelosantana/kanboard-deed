@@ -30,7 +30,7 @@
             "argumentSchemas": {
                 "domains": {"type": "array", "items": {"type": "string", "maxLength": 253}, "maxItems": 100, "description": "Domain names. Use Punycode for international names."},
                 "name": {"type": "string", "maxLength": 253, "description": "A domain already on the watchlist."},
-                "project_id": {"type": "integer", "minimum": 0, "description": "Project for renewal tasks. 0 for none, which uses the default project. Assign keeps the current one if you leave it out."},
+                "project_id": {"type": "integer", "minimum": 0, "description": "Project for renewal tasks. 0 for none, which uses the default project and needs write access there. Assign keeps the current one if you leave it out."},
                 "assignee_id": {"type": "integer", "minimum": 0, "description": "User id for renewal tasks. 0 for nobody. Assign keeps the current one if you leave it out."}
             },
             "actions": [

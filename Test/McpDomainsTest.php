@@ -13,7 +13,6 @@ use KanboardTests\units\Base;
 use PDO;
 use RuntimeException;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -42,7 +41,6 @@ final class McpDomainsTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $this->pdo = $this->container['db']->getConnection();
         version_1($this->pdo);
-        version_2($this->pdo);
         $this->plugin = new Plugin($this->container);
         $this->plugin->initialize();
         $this->container['deedHttp'] = $this->stubbedFetcher();
@@ -391,6 +389,11 @@ final class McpDomainsTest extends Base
         $this->container['configModel']->save(['deed_default_project_id' => $project]);
         $before = $this->tables();
         $this->assertRefused('cannot write to', 'refreshDomain', ['name' => 'loose.example']);
+        // Without a project the renewal tasks go to the default one.
+        $this->assertRefused('Give project_id', 'addDomains', ['domains' => ['new.example']]);
+        $this->assertRefused('Give project_id', 'addDomains', ['domains' => ['new.example'], 'project_id' => 0]);
+        $this->assertRefused('Give project_id', 'assignDomain', ['name' => 'moved.example', 'project_id' => 0]);
+        $this->assertRefused('Give project_id', 'assignDomain', ['name' => 'loose.example', 'assignee_id' => 0]);
         $this->assertSame($before, $this->tables());
         $this->assertSame([], $this->requests);
     }

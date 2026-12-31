@@ -14,7 +14,6 @@ use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use Symfony\Contracts\EventDispatcher\Event;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -30,7 +29,6 @@ class DomainControllerTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
-        version_2($this->container['db']->getConnection());
         $this->container['route']->enable();
         (new Plugin($this->container))->initialize();
 
@@ -123,6 +121,54 @@ class DomainControllerTest extends Base
         $this->assertSame(['existing.com', 'new.com', 'second.com'], array_column($domains->listAll(), 'name'));
         [, $reloaded] = $this->dispatch('deed/domains/bulk', Role::APP_MANAGER);
         $this->assertStringNotContainsString('Added: 2', $reloaded);
+    }
+
+    public function testTheAddFormsAskForAProjectOnlyWhenTheDefaultOneIsClosedToTheManager(): void
+    {
+        $projects = $this->container['projectModel'];
+        $default = (int) $projects->create(['name' => 'Default renewals']);
+        $own = (int) $projects->create(['name' => 'Own renewals']);
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $domains = $this->container['deedDomainModel'];
+        $forms = ['add' => 'domain', 'bulk' => 'domains'];
+
+        foreach ($forms as $action => $field) {
+            [, $body] = $this->dispatch('deed/domains/'.$action, Role::APP_MANAGER, userId: $manager);
+            $this->assertStringNotContainsString('name="project_id"', $body, 'Without a default project nothing is asked.');
+        }
+
+        $this->container['configModel']->save(['deed_default_project_id' => (string) $default]);
+        foreach ($forms as $action => $field) {
+            [, $body] = $this->dispatch('deed/domains/'.$action, Role::APP_ADMIN);
+            $this->assertStringNotContainsString('name="project_id"', $body, 'Administrators may write anywhere.');
+
+            // Nowhere to put renewal tasks: the page says so instead of offering a form that cannot work.
+            [$status, $body] = $this->dispatch('deed/domains/'.$action, Role::APP_MANAGER, userId: $manager);
+            $this->assertSame(200, $status);
+            $this->assertStringContainsString('You need a project you can add tasks to.', $body);
+            $this->assertStringNotContainsString('name="'.$field.'"', $body);
+        }
+
+        $this->container['projectUserRoleModel']->addUser($own, $manager, Role::PROJECT_MEMBER);
+        foreach ($forms as $action => $field) {
+            [, $body] = $this->dispatch('deed/domains/'.$action, Role::APP_MANAGER, userId: $manager);
+            $this->assertStringContainsString('name="project_id"', $body);
+            $this->assertStringContainsString('Own renewals', $body);
+            $this->assertStringNotContainsString('Default renewals', $body);
+
+            foreach ([[], ['project_id' => '0'], ['project_id' => (string) $default], ['project_id' => 'x']] as $choice) {
+                [$status, $body, $location] = $this->dispatch('deed/domains/'.$action, Role::APP_MANAGER, [$field => 'kept.example'] + $choice, $manager);
+                $this->assertSame(200, $status);
+                $this->assertNull($location);
+                $this->assertStringContainsString('Select an accessible project.', $body);
+                $this->assertStringContainsString('kept.example', $body, 'What was typed stays.');
+            }
+            $this->assertSame([], array_filter($domains->listAll(), static fn (array $row): bool => $row['name'] === 'kept.example'));
+
+            [$status] = $this->dispatch('deed/domains/'.$action, Role::APP_MANAGER, [$field => $action.'.example', 'project_id' => (string) $own], $manager);
+            $this->assertSame(303, $status);
+            $this->assertSame($own, (int) $domains->getByName($action.'.example')['project_id']);
+        }
     }
 
     public function testValidationFailuresRenderTheFormsWithoutRedirecting(): void
@@ -397,9 +443,9 @@ class DomainControllerTest extends Base
         $this->assertSame($this->container['helper']->url->to('DomainController', $action, ['plugin' => 'Deed']), $location);
     }
 
-    private function dispatch(string $path, string $role, ?array $post = null): array
+    private function dispatch(string $path, string $role, ?array $post = null, int $userId = 1): array
     {
-        $user = $this->container['userModel']->getById(1);
+        $user = $this->container['userModel']->getById($userId);
         $user['role'] = $role;
         $this->container['userSession']->initialize($user);
         if ($post !== null && !array_key_exists('csrf_token', $post)) {

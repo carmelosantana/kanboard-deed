@@ -7,11 +7,11 @@ use Kanboard\Plugin\Deed\Client\RdapClient;
 use Kanboard\Plugin\Deed\Model\DomainModel;
 use Kanboard\Plugin\Deed\Model\RefreshService;
 use Kanboard\Plugin\Deed\Model\SnapshotModel;
+use Kanboard\Plugin\Deed\Model\SweepRunning;
 use Kanboard\Plugin\Deed\Plugin;
 use Kanboard\Plugin\Deed\Trigger\ForemanJob;
 use KanboardTests\units\Base;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -34,7 +34,6 @@ class ForemanJobTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $pdo = $this->container['db']->getConnection();
         version_1($pdo);
-        version_2($pdo);
         $this->now = (new DateTimeImmutable('2026-11-23 12:00:00Z'))->getTimestamp();
         $clock = fn (): int => $this->now;
         $this->domains = new DomainModel($pdo, $clock);
@@ -146,5 +145,18 @@ class ForemanJobTest extends Base
         $this->answer = ['status' => 'error', 'error' => 'timeout'];
 
         $this->assertSame(['status' => 'done', 'summary' => 'Refreshed 0, failed 1, skipped 0'], $this->tick());
+    }
+
+    public function testASweepThatIsStillRunningIsNotAFailure(): void
+    {
+        $this->watch('example.com');
+        $this->container['deedRefreshService'] = new class {
+            public function sweep(): array
+            {
+                throw new SweepRunning();
+            }
+        };
+
+        $this->assertSame(['status' => 'done', 'summary' => 'Another refresh is still running'], $this->tick());
     }
 }

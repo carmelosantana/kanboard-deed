@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Deed\Trigger;
 
 use Closure;
 use DateTimeImmutable;
+use Kanboard\Plugin\Deed\Model\SweepRunning;
 use PDO;
 use Pimple\Container;
 
@@ -55,8 +56,12 @@ final class ForemanJob
 
         // Foreman runs its jobs one after the other, so this one never takes the whole tick.
         $budget = max(1, min($webCron->budget(), $deadline - $now));
-        $counts = (new SystemContext($this->container))
-            ->run(fn (): array => $this->container['deedRefreshService']->sweep(null, $budget));
+        try {
+            $counts = (new SystemContext($this->container))
+                ->run(fn (): array => $this->container['deedRefreshService']->sweep(null, $budget));
+        } catch (SweepRunning $exception) {
+            return ['status' => 'done', 'summary' => $exception->getMessage()];
+        }
         // Counted against the same moment: a domain that was checked is no longer due then.
         $left = $this->countDue($now);
         if ($left >= $due) {

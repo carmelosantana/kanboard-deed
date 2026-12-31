@@ -19,19 +19,24 @@ class DomainController extends BaseController
     {
         $domain = '';
         $error = '';
+        $projects = $this->projectsToAskFor();
+        $projectId = null;
         if ($this->request->isPost()) {
             $this->checkCSRFForm();
             $input = $this->request->getRawValue('domain');
             $domain = is_string($input) ? $input : '';
+            $projectId = $this->requestedProject($projects);
 
             try {
-                $id = $this->deedDomainModel->create($domain, $this->userSession->getId());
+                $id = $projectId === null
+                    ? null
+                    : $this->deedDomainModel->create($domain, $this->userSession->getId(), $projectId);
                 if ($id !== null) {
                     $this->flash->success(t('Domain added.'));
                     $this->redirectTo('index');
                     return;
                 }
-                $error = t('This domain is already on the watchlist.');
+                $error = $projectId === null ? t('Select an accessible project.') : t('This domain is already on the watchlist.');
             } catch (InvalidArgumentException $exception) {
                 $error = $exception->getMessage() === 'idn_unsupported'
                     ? t('Enter internationalized domain names in Punycode.')
@@ -39,7 +44,7 @@ class DomainController extends BaseController
             }
         }
 
-        $this->renderPage('create', t('Add domain'), ['domain' => $domain, 'error' => $error]);
+        $this->renderPage('create', t('Add domain'), compact('domain', 'error', 'projects', 'projectId'));
     }
 
     public function bulk(): void
@@ -47,27 +52,33 @@ class DomainController extends BaseController
         $result = null;
         $input = '';
         $error = '';
+        $projects = $this->projectsToAskFor();
+        $projectId = null;
         if ($this->request->isPost()) {
             $this->checkCSRFForm();
             $raw = $this->request->getRawValue('domains');
             $input = is_string($raw) ? $raw : '';
-            try {
-                $result = $this->deedDomainModel->bulkAdd($input, $this->userSession->getId());
-            } catch (BulkLimitException $exception) {
-                $this->renderPage('bulk', t('Bulk add'), ['result' => null, 'input' => $input, 'error' => $exception->reason()]);
-                return;
+            $projectId = $this->requestedProject($projects);
+            if ($projectId === null) {
+                $error = t('Select an accessible project.');
+            } else {
+                try {
+                    $result = $this->deedDomainModel->bulkAdd($input, $this->userSession->getId(), $projectId);
+                    if ($result['added'] !== [] || $result['existing'] !== []) {
+                        $this->flash->setMessage(self::BULK_RESULT_FLASH, $result);
+                        $this->redirectTo('bulk');
+                        return;
+                    }
+                    $error = t('Enter at least one valid domain name.');
+                } catch (BulkLimitException $exception) {
+                    $error = $exception->reason();
+                }
             }
-            if ($result['added'] !== [] || $result['existing'] !== []) {
-                $this->flash->setMessage(self::BULK_RESULT_FLASH, $result);
-                $this->redirectTo('bulk');
-                return;
-            }
-            $error = t('Enter at least one valid domain name.');
         } else {
             $result = $this->flash->getMessage(self::BULK_RESULT_FLASH) ?: null;
         }
 
-        $this->renderPage('bulk', t('Bulk add'), compact('result', 'input', 'error'));
+        $this->renderPage('bulk', t('Bulk add'), compact('result', 'input', 'error', 'projects', 'projectId'));
     }
 
     public function refresh(): void
@@ -139,7 +150,7 @@ class DomainController extends BaseController
         $assignment = $this->deedDomainAssignment;
         $userId = $this->userSession->getId();
         $isAdmin = $this->userSession->isAdmin();
-        $projects = [0 => t('None')] + $assignment->projects($userId, $isAdmin);
+        $projects = $assignment->choices($userId, $isAdmin);
         $assignees = [0 => t('Unassigned')] + $assignment->assignees();
         $currentProjectId = (int) $domain['project_id'];
         $keepProject = !isset($projects[$currentProjectId]);
@@ -207,6 +218,22 @@ class DomainController extends BaseController
             $this->deedDomainModel->remove((int) $domain['id']);
             $this->redirectTo('index');
         }
+    }
+
+    /** The add forms put a domain in no project. Only a manager who may not do that has to choose one. */
+    private function projectsToAskFor(): ?array
+    {
+        $projects = $this->deedDomainAssignment->choices($this->userSession->getId(), $this->userSession->isAdmin());
+
+        return isset($projects[0]) ? null : $projects;
+    }
+
+    /** The project for the domains being added, or null when the user may not use the posted one. */
+    private function requestedProject(?array $asked): ?int
+    {
+        $projectId = $asked === null ? 0 : $this->readId($this->request->getRawValue('project_id'));
+
+        return $projectId !== null && ($asked === null || isset($asked[$projectId])) ? $projectId : null;
     }
 
     private function readId(mixed $value): ?int

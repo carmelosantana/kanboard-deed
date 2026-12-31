@@ -22,9 +22,13 @@ expiry date and assigned to the domain's assignee. Later thresholds add a commen
 later expiry, Deed comments "Renewed — registry now shows …" and closes the task. A task a person closed or deleted is
 never reopened or recreated for the same cycle.
 
-Deed writes `deed:renewal:{id}:{key}` in the task's **Reference** field and uses it to find a task again after a refresh
-was interrupted. Leave that field as it is. The task belongs to Kanboard, not to the person whose visit started the
-refresh, and the project's automatic actions apply to it.
+Deed remembers the task by its number. The `deed:renewal:{id}:{key}` in its **Reference** field is only a label. If a
+refresh is cut off while it is creating a task, the next one creates another, so you may see two. The task belongs to
+Kanboard, not to the person whose visit started the refresh, and the project's automatic actions apply to it.
+
+App managers can link a domain to a project where they are a project manager or member. A domain without a project counts
+as one in the default project, so the same access is needed there. A manager without it chooses a project when adding
+domains.
 
 ## Requirements
 

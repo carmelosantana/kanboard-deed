@@ -11,7 +11,6 @@ use Kanboard\Plugin\Deed\Client\HttpResponse;
 use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -25,7 +24,6 @@ final class ProcedureTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
-        version_2($this->container['db']->getConnection());
         $this->container['api'] = new Server();
         (new Plugin($this->container))->initialize();
 
@@ -267,6 +265,30 @@ final class ProcedureTest extends Base
         }
         $this->assertSame(1, (int) $this->container['db']->table('tasks')->eq('id', $taskId)->eq('is_active', 1)->count());
         $this->assertSame(0, (int) $this->container['db']->table('comments')->count());
+    }
+
+    /** @dataProvider readOnlyRoles */
+    public function testAddAndUpdateWithoutAProjectNeedWriteAccessToTheDefaultProject(?string $role): void
+    {
+        $manager = (int) $this->container['userModel']->create(['username' => 'manager', 'role' => Role::APP_MANAGER]);
+        $_SESSION['user'] = ['id' => $manager, 'role' => Role::APP_MANAGER];
+        $default = (int) $this->container['projectModel']->create(['name' => 'Default']);
+        $own = (int) $this->container['projectModel']->create(['name' => 'Own']);
+        $this->grant($default, $manager, $role);
+        $this->container['projectUserRoleModel']->addUser($own, $manager, Role::PROJECT_MEMBER);
+        $this->container['configModel']->save(['deed_default_project_id' => $default]);
+        $domains = $this->container['deedDomainModel'];
+        $linked = $domains->create('linked.example', 1, $own);
+
+        $this->assertInvalidParams('deedDomainAdd', ['domains' => 'example.com']);
+        $this->assertInvalidParams('deedDomainAdd', ['domains' => 'example.com', 'project_id' => 0]);
+        $this->assertInvalidParams('deedDomainUpdate', ['domain_id' => $linked, 'project_id' => 0, 'assignee_id' => 0]);
+        $this->assertSame(['linked.example'], array_column($domains->listAll(), 'name'));
+        $this->assertSame($own, (int) $domains->get($linked)['project_id']);
+
+        $this->assertSame(['example.com'], $this->call('deedDomainAdd', ['domains' => 'example.com', 'project_id' => $own])['added']);
+        $_SESSION['user'] = ['id' => 1, 'role' => Role::APP_ADMIN];
+        $this->assertSame(['example.org'], $this->call('deedDomainAdd', ['domains' => 'example.org'])['added']);
     }
 
     public function testRefreshOfAnUnlinkedDomainNeedsWriteAccessToTheDefaultProject(): void

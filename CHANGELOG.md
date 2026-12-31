@@ -8,8 +8,11 @@
 - A background refresh spends at most 30 seconds on one domain. A slower one is tried again later.
 - Renewal tasks created in the background belong to Kanboard, not to the person whose visit started the refresh. Every
   project's automatic actions apply to them.
-- After an interrupted refresh, Deed picks up only the task it made itself, in the project it was made for.
-- The renewals table gets one new column on the first page load after the update.
+- Only one refresh of the due domains runs at a time.
+- Deed follows only the renewal task it linked itself. If a refresh is cut off while creating one, the next refresh
+  creates a new task.
+- Adding or assigning a domain without a project needs write access to the default project, because its renewal tasks go
+  there. Managers without that access choose a project on the Add domain and Bulk add pages.
 
 ## 1.3.1 — 2026-12-19
 

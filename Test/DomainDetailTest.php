@@ -14,7 +14,6 @@ use Kanboard\Plugin\Deed\Model\DnsLookup;
 use Kanboard\Plugin\Deed\Plugin;
 use KanboardTests\units\Base;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -30,7 +29,6 @@ class DomainDetailTest extends Base
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         version_1($this->container['db']->getConnection());
-        version_2($this->container['db']->getConnection());
         $this->container['route']->enable();
         (new Plugin($this->container))->initialize();
         $this->container['configModel']->save(['deed_last_sweep' => date('Y-m-d')]);

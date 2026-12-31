@@ -7,6 +7,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Kanboard\Core\Base;
 use Kanboard\Model\ConfigModel;
+use Kanboard\Plugin\Deed\Model\SweepRunning;
 use PDO;
 use Pimple\Container;
 use Throwable;
@@ -50,7 +51,11 @@ final class WebCron extends Base
             return false;
         }
 
-        (new SystemContext($this->container))->run(fn () => $this->deedRefreshService->sweep(null, $this->budget()));
+        try {
+            (new SystemContext($this->container))->run(fn () => $this->deedRefreshService->sweep(null, $this->budget()));
+        } catch (SweepRunning) {
+            return false;
+        }
 
         return true;
     }

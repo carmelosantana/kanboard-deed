@@ -5,6 +5,7 @@ namespace Kanboard\Plugin\Deed\Console;
 use InvalidArgumentException;
 use Kanboard\Console\BaseCommand;
 use Kanboard\Plugin\Deed\Model\DomainModel;
+use Kanboard\Plugin\Deed\Model\SweepRunning;
 use Kanboard\Plugin\Deed\Trigger\ForemanJob;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -29,6 +30,9 @@ final class RefreshCommand extends BaseCommand
         if ($domain === null) {
             try {
                 $counts = $this->sweep();
+            } catch (SweepRunning $exception) {
+                $output->writeln($exception->getMessage().'. Nothing was done here.');
+                return self::SUCCESS;
             } catch (Throwable $exception) {
                 // Foreman's own exception for a job that is running. Foreman may be absent, so its class is not imported.
                 if (!str_ends_with($exception::class, '\\LeaseHeld')) {

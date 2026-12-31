@@ -54,11 +54,25 @@ final class RefreshService
         return $updated;
     }
 
-    /** @return array{refreshed: int, failed: int, skipped: int} */
+    /**
+     * @return array{refreshed: int, failed: int, skipped: int}
+     * @throws SweepRunning
+     */
     public function sweep(?int $limit = null, ?int $budgetSeconds = null): array
     {
+        // Foreman's hold on the job can end before a slow name lookup does.
+        $release = (new Locks($this->pdo))->sweep() ?? throw new SweepRunning();
+        try {
+            return $this->sweepDue(min($limit ?? $this->batchSize, $this->batchSize), $budgetSeconds);
+        } finally {
+            $release();
+        }
+    }
+
+    /** @return array{refreshed: int, failed: int, skipped: int} */
+    private function sweepDue(int $limit, ?int $budgetSeconds): array
+    {
         $counts = ['refreshed' => 0, 'failed' => 0, 'skipped' => 0];
-        $limit = min($limit ?? $this->batchSize, $this->batchSize);
         if ($limit <= 0) {
             return $counts;
         }

@@ -181,7 +181,9 @@ final class McpDomains extends Base
         );
         if ($problem !== null) {
             throw new InvalidArgumentException(match ($problem) {
-                'project' => "Project $projectId does not exist, or you are not a project manager or member there.",
+                'project' => $projectId === 0
+                    ? 'Without a project, renewal tasks go to the default project, and you are not a project manager or member there. Give project_id.'
+                    : "Project $projectId does not exist, or you are not a project manager or member there.",
                 'member' => 'The assignee cannot hold tasks in that project.',
                 default => 'assignee_id must be an active user.',
             });

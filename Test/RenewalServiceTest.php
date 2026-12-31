@@ -10,7 +10,6 @@ use Kanboard\Core\Security\Role;
 use PDO;
 use RuntimeException;
 use function Kanboard\Plugin\Deed\Schema\version_1;
-use function Kanboard\Plugin\Deed\Schema\version_2;
 
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/ReleasesConnection.php';
@@ -33,7 +32,6 @@ class RenewalServiceTest extends Base
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $this->pdo = $this->container['db']->getConnection();
         version_1($this->pdo);
-        version_2($this->pdo);
         (new Plugin($this->container))->initialize();
         $this->renewals = $this->container['deedRenewalService'];
         $this->expiry = strtotime('2027-05-15 14:15:00 UTC');
@@ -479,64 +477,86 @@ class RenewalServiceTest extends Base
         $this->assertSame($taskId, (int) $this->cycles()[0]['task_id']);
     }
 
-    public function testAnInterruptedRenewalIgnoresATaskThatOnlyGuessedItsReference(): void
+    public function testALaterRunNeverAdoptsATaskByItsReference(): void
     {
         $domain = $this->watch($this->project);
         $elsewhere = $this->container['projectModel']->create(['name' => 'Somebody else']);
-        $forged = [];
-        foreach ([$elsewhere, $this->project] as $project) {
-            foreach (range(1, 3) as $id) {
-                $forged[] = $this->container['taskCreationModel']->create([
-                    'title' => 'Bait', 'project_id' => $project, 'reference' => 'deed:renewal:'.$id,
-                ]);
-            }
-        }
-        $this->interruptBeforeTheTaskIsSaved($domain);
+        $older = $this->newTask($this->project);
+        $this->evaluate($domain, 30);
+        $first = (int) $this->cycles()[0]['task_id'];
+        $reference = $this->container['taskFinderModel']->getById($first)['reference'];
+        // Anybody in the project can read the reference and write it on any task they may edit.
+        $this->copyReference($older, $reference);
+        $copies = [$older, $this->newTask($this->project, $reference), $this->newTask($elsewhere, $reference)];
+        // As if that run had stopped before it could link its task.
+        $this->pdo->exec('UPDATE deed_renewals SET task_id = 0');
 
         $this->evaluate($domain, 14);
 
-        $taskId = (int) $this->cycles()[0]['task_id'];
-        $this->assertNotContains($taskId, $forged);
-        $this->assertSame($this->project, (int) $this->container['taskFinderModel']->getById($taskId)['project_id']);
-        foreach ($forged as $task) {
+        $second = (int) $this->cycles()[0]['task_id'];
+        $this->assertNotContains($second, [$first, ...$copies]);
+        $this->assertSame(['Expires in 14 days.'], $this->comments($second));
+
+        $domain['registry_expires_at'] += 365 * self::DAY;
+        $domain['registrar_expires_at'] += 365 * self::DAY;
+        $this->evaluate($domain, 7);
+
+        $this->assertTrue($this->container['taskStatusModel']->isClosed($second));
+        foreach ([$first, ...$copies] as $task) {
             $this->assertSame([], $this->comments($task));
+            $this->assertTrue($this->container['taskStatusModel']->isOpen($task));
         }
     }
 
-    public function testAnUnregisteredDomainIsNotAnnouncedOnATaskThatOnlyGuessedItsReference(): void
-    {
-        $domain = $this->watch($this->project);
-        $elsewhere = $this->container['projectModel']->create(['name' => 'Somebody else']);
-        $forged = $this->container['taskCreationModel']->create([
-            'title' => 'Bait', 'project_id' => $elsewhere, 'reference' => 'deed:renewal:1',
-        ]);
-        $this->interruptBeforeTheTaskIsSaved($domain);
-
-        $this->evaluate(['status' => 'not_found'] + $domain, 14);
-
-        $this->assertSame([], $this->comments($forged));
-        $this->assertSame(0, (int) $this->cycles()[0]['task_id']);
-    }
-
-    public function testACopiedReferenceInAnotherProjectIsNotAdopted(): void
+    public function testAnUnlinkedRenewalLeavesEveryTaskAloneWhenItEnds(): void
     {
         $domain = $this->watch($this->project);
         $this->evaluate($domain, 30);
-        $created = $this->container['taskFinderModel']->getById((int) $this->cycles()[0]['task_id']);
-        $elsewhere = $this->container['projectModel']->create(['name' => 'Somebody else']);
-        $copy = $this->container['taskCreationModel']->create([
-            'title' => 'Copy', 'project_id' => $elsewhere, 'reference' => $created['reference'],
-        ]);
-        // As if the first run had stopped before it could link its task, and somebody removed that task since.
+        $first = (int) $this->cycles()[0]['task_id'];
+        $older = $this->newTask($this->project, $this->container['taskFinderModel']->getById($first)['reference']);
         $this->pdo->exec('UPDATE deed_renewals SET task_id = 0');
-        $this->container['taskModel']->remove((int) $created['id']);
 
-        $this->evaluate($domain, 14);
+        $this->evaluate(['status' => 'not_found'] + $domain, 14);
+        $this->evaluate(array_replace($domain, ['registrar_expires_at' => $this->expiry - self::DAY]), 30);
 
-        $taskId = (int) $this->cycles()[0]['task_id'];
-        $this->assertNotSame($copy, $taskId);
-        $this->assertSame($this->project, (int) $this->container['taskFinderModel']->getById($taskId)['project_id']);
-        $this->assertSame([], $this->comments($copy));
+        $cycles = $this->cycles();
+        $this->assertCount(2, $cycles);
+        $this->assertNotNull($cycles[0]['closed_at']);
+        $this->assertSame(0, (int) $cycles[0]['task_id']);
+        $this->assertTrue($this->container['taskStatusModel']->isOpen((int) $cycles[1]['task_id']));
+        foreach ([$first, $older] as $task) {
+            $this->assertSame([], $this->comments($task));
+            $this->assertTrue($this->container['taskStatusModel']->isOpen($task));
+        }
+    }
+
+    public function testAFailureAfterSavingLinksOnlyTheTaskThisRunMade(): void
+    {
+        $domain = $this->watch($this->project);
+        $elsewhere = $this->container['projectModel']->create(['name' => 'Somebody else']);
+        $older = $this->newTask($this->project);
+        $made = null;
+        $this->container['hook']->on('model:task:creation:aftersave', function ($id) use (&$made, $older, $elsewhere): void {
+            if ($made !== null) {
+                return;
+            }
+            $made = (int) $id;
+            // The reference is visible as soon as the task is saved.
+            $reference = $this->container['taskFinderModel']->getById($made)['reference'];
+            $this->copyReference($older, $reference);
+            $this->newTask($elsewhere, $reference);
+            throw new RuntimeException('Task hook failed after saving');
+        });
+
+        try {
+            $this->evaluate($domain, 30);
+            $this->fail('Expected the task hook to interrupt evaluation');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Task hook failed after saving', $exception->getMessage());
+        }
+
+        $this->assertNotNull($made);
+        $this->assertSame($made, (int) $this->cycles()[0]['task_id']);
     }
 
     public function testEachRenewalTaskHasAReferenceNobodyCanGuess(): void
@@ -548,40 +568,30 @@ class RenewalServiceTest extends Base
         $this->assertMatchesRegularExpression('/^deed:renewal:'.$cycle['id'].':[0-9a-f]{32}$/', $reference);
     }
 
-    /** The claim is stored and the run stops before core saves the task. */
-    private function interruptBeforeTheTaskIsSaved(array $domain): void
-    {
-        $fail = true;
-        $this->container['hook']->on('model:task:creation:prepare', static function () use (&$fail): void {
-            if ($fail) {
-                throw new RuntimeException('interrupted');
-            }
-        });
-        try {
-            $this->evaluate($domain, 30);
-            $this->fail('Expected the task hook to interrupt evaluation');
-        } catch (RuntimeException $exception) {
-            $this->assertSame('interrupted', $exception->getMessage());
-        }
-        $fail = false;
-        $this->assertSame(0, (int) $this->cycles()[0]['task_id']);
-    }
-
-    public function testEarlierExpiryClosesTaskWhoseCycleLinkWasInterrupted(): void
+    public function testAChangedReferenceDoesNotStopAReturningExpiry(): void
     {
         $domain = $this->watch($this->project);
-        $this->evaluate($domain, 30);
-        $taskId = (int) $this->cycles()[0]['task_id'];
-        $this->pdo->exec('UPDATE deed_renewals SET task_id = 0');
+        $this->evaluate($domain, 14);
+        $first = (int) $this->cycles()[0]['task_id'];
+        $this->copyReference($first, 'INV-7');
+        $this->evaluate(array_replace($domain, ['registry_expires_at' => $this->expiry - self::DAY]), 14);
 
-        $domain['registrar_expires_at'] -= self::DAY;
-        $this->evaluate($domain, 30);
+        $this->evaluate($domain, 14);
 
-        $cycles = $this->cycles();
-        $this->assertCount(2, $cycles);
-        $this->assertSame($taskId, (int) $cycles[0]['task_id']);
-        $this->assertTrue($this->container['taskStatusModel']->isClosed($taskId));
-        $this->assertTrue($this->container['taskStatusModel']->isOpen((int) $cycles[1]['task_id']));
+        $cycle = $this->cycles()[0];
+        $this->assertNull($cycle['closed_at']);
+        $this->assertNotSame($first, (int) $cycle['task_id']);
+        $this->assertSame('INV-7', $this->container['taskFinderModel']->getById($first)['reference']);
+    }
+
+    private function newTask(int $project, string $reference = ''): int
+    {
+        return $this->container['taskCreationModel']->create(['title' => 'T', 'project_id' => $project, 'reference' => $reference]);
+    }
+
+    private function copyReference(int $task, string $reference): void
+    {
+        $this->container['taskModificationModel']->update(['id' => $task, 'reference' => $reference]);
     }
 
     private function watch(int $project = 0): array
