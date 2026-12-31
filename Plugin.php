@@ -19,6 +19,7 @@ use Kanboard\Plugin\Deed\Model\RdapParser;
 use Kanboard\Plugin\Deed\Model\RefreshService;
 use Kanboard\Plugin\Deed\Model\RenewalService;
 use Kanboard\Plugin\Deed\Model\SnapshotModel;
+use Kanboard\Plugin\Deed\Trigger\ForemanJob;
 use Kanboard\Plugin\Deed\Trigger\WebCron;
 use Throwable;
 
@@ -80,6 +81,8 @@ class Plugin extends Base
             );
         };
 
+        $this->container['deedWebCron'] = static fn ($container) => new WebCron($container);
+
         if (isset($this->container['api'])) {
             $procedure = new DeedProcedure($this->container);
             $handler = $this->container['api']->getProcedureHandler();
@@ -134,6 +137,7 @@ class Plugin extends Base
                 default => [],
             } : []
         );
+        $this->hook->on('foreman:jobs', static fn (): array => [(new ForemanJob($container))->descriptor()]);
         $this->hook->on('template:config:sidebar', ['template' => 'Deed:config/sidebar']);
         $this->hook->on('template:project:sidebar', [
             'template' => 'Deed:project/sidebar',
@@ -158,7 +162,7 @@ class Plugin extends Base
             'template' => 'Deed:layout/webcron',
             'callable' => static function () use ($container): array {
                 try {
-                    (new WebCron($container))->maybeRun();
+                    $container['deedWebCron']->arm();
                 } catch (Throwable $exception) {
                     $container['logger']->error('Deed web-cron failed: '.$exception->getMessage());
                 }
@@ -206,7 +210,7 @@ class Plugin extends Base
 
     public function getPluginVersion(): string
     {
-        return '1.3.1';
+        return '1.4.0';
     }
 
     public function getPluginHomepage(): string

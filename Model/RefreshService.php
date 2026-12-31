@@ -69,7 +69,8 @@ final class RefreshService
 
         $ids = $statement->fetchAll(PDO::FETCH_COLUMN);
         foreach ($ids as $index => $id) {
-            if ($budgetSeconds !== null && ($this->clock)() - $now >= $budgetSeconds) {
+            // One lookup always happens, so a sweep that starts late still gets somewhere.
+            if ($index > 0 && $budgetSeconds !== null && ($this->clock)() - $now >= $budgetSeconds) {
                 break;
             }
 

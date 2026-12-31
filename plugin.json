@@ -1,13 +1,18 @@
 {
     "name": "Deed",
     "description": "Track domain registrations and renewals in Kanboard with RDAP lookups.",
-    "version": "1.3.1",
+    "version": "1.4.0",
     "author": "Carmelo Santana",
     "license": "MIT",
     "homepage": "https://github.com/carmelosantana/kanboard-deed",
     "kanboard_version": ">=1.2.47",
     "php_version": ">=8.4",
     "recommends": [
+        {
+            "plugin": "Foreman",
+            "min_version": "1.0.0",
+            "reason": "Refreshes domains in the background, so no page visit has to."
+        },
         {
             "plugin": "Harbor",
             "min_version": "2.3.0",

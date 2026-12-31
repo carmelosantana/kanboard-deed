@@ -5,9 +5,11 @@ namespace Kanboard\Plugin\Deed\Console;
 use InvalidArgumentException;
 use Kanboard\Console\BaseCommand;
 use Kanboard\Plugin\Deed\Model\DomainModel;
+use Kanboard\Plugin\Deed\Trigger\ForemanJob;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Throwable;
 
 final class RefreshCommand extends BaseCommand
 {
@@ -22,7 +24,16 @@ final class RefreshCommand extends BaseCommand
     {
         $domain = $input->getOption('domain');
         if ($domain === null) {
-            $counts = $this->deedRefreshService->sweep();
+            try {
+                $counts = $this->sweep();
+            } catch (Throwable $exception) {
+                // Foreman's own exception for a job that is running. Foreman may be absent, so its class is not imported.
+                if (!str_ends_with($exception::class, '\\LeaseHeld')) {
+                    throw $exception;
+                }
+                $output->writeln('Foreman is refreshing domains right now. Nothing was done here.');
+                return self::SUCCESS;
+            }
         } else {
             try {
                 $name = DomainModel::normalise($domain);
@@ -54,5 +65,15 @@ final class RefreshCommand extends BaseCommand
         ));
 
         return self::SUCCESS;
+    }
+
+    /** @return array{refreshed: int, failed: int, skipped: int} */
+    private function sweep(): array
+    {
+        $sweep = fn (): array => $this->deedRefreshService->sweep();
+
+        return isset($this->container['foreman'])
+            ? $this->container['foreman']->withLease(ForemanJob::ID, $sweep)
+            : $sweep();
     }
 }

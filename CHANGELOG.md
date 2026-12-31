@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 — unreleased
+
+- Pages no longer wait for domain refreshes. With Foreman installed, a background job refreshes due domains, a few
+  at a time. Without it, a page visit still starts the work, but only after the page has been sent.
+- `./cli deed:refresh` steps aside while Foreman is refreshing domains.
+
 ## 1.3.1 — 2026-12-19
 
 - Test stacks can send every registry request to one local server with `DEED_FIXTURE_URL`, read from php-fpm's

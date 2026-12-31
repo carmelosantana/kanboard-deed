@@ -38,8 +38,11 @@ Unicode domain names need to be entered as punycode (`xn--…`); port-43 WHOIS i
 Extract the release archive into Kanboard's `plugins/` directory so that `Plugin.php` is at
 `plugins/Deed/Plugin.php`. The tables are created on the next page load.
 
-Deed refreshes the watchlist from the first page view after the refresh hour, in short slices (about 10 seconds of a
-request at a time). For a large watchlist, or a quiet instance, add a daily cron job as well:
+With [Foreman](https://github.com/carmelosantana/kanboard-foreman), Deed refreshes the watchlist in the background: a
+job looks for due domains every 15 minutes after the refresh hour and works for about 10 seconds at a time.
+
+Without Foreman, page visits after the refresh hour do the same work, once the page has been sent to the browser. For
+a large watchlist, or a quiet instance, add a daily cron job as well:
 
 ```
 0 6 * * * cd /var/www/app && ./cli deed:refresh

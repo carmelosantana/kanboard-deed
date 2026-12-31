@@ -62,4 +62,36 @@ class RefreshCommandTest extends Base
         $this->assertSame(1, $this->command->execute(['--domain' => 'unwatched.com']));
         $this->assertStringContainsString('unwatched.com', $this->command->getDisplay(true));
     }
+
+    public function testWithForemanTheSweepRunsUnderItsLease(): void
+    {
+        $service = $this->getMockBuilder(stdClass::class)->addMethods(['sweep'])->getMock();
+        $service->expects($this->once())->method('sweep')->willReturn(['refreshed' => 1, 'failed' => 0, 'skipped' => 0]);
+        $this->container['deedRefreshService'] = $service;
+        $foreman = new class {
+            public array $asked = [];
+            public bool $busy = true;
+
+            public function withLease(string $jobId, callable $work): mixed
+            {
+                $this->asked[] = $jobId;
+
+                return $this->busy ? throw new LeaseHeld($jobId) : $work();
+            }
+        };
+        $this->container['foreman'] = $foreman;
+
+        $this->assertSame(0, $this->command->execute([]));
+        $this->assertSame("Foreman is refreshing domains right now. Nothing was done here.\n", $this->command->getDisplay(true));
+
+        $foreman->busy = false;
+        $this->assertSame(0, $this->command->execute([]));
+        $this->assertSame("Refreshed 1, failed 0, skipped 0\n", $this->command->getDisplay(true));
+        $this->assertSame(['deed.refresh', 'deed.refresh'], $foreman->asked);
+    }
+}
+
+/** Stands in for Foreman's exception of the same name. */
+final class LeaseHeld extends \RuntimeException
+{
 }

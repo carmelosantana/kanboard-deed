@@ -14,6 +14,7 @@ class PluginTest extends TestCase
         $recommended = array_column($manifest['recommends'] ?? [], 'min_version', 'plugin');
         $this->assertSame('2.3.0', $recommended['Harbor'] ?? null);
         $this->assertNotContains('Harbor', array_column($manifest['requires'] ?? [], 'plugin'));
+        $this->assertSame('1.0.0', $recommended['Foreman'] ?? null);
     }
 
     public function testVersionsAgree(): void
@@ -23,7 +24,7 @@ class PluginTest extends TestCase
         $manifest = json_decode(file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
 
         $plugin = new Plugin(new Container());
-        $this->assertSame('1.3.1', $manifest['version']);
+        $this->assertSame('1.4.0', $manifest['version']);
         $this->assertSame($manifest['version'], $plugin->getPluginVersion());
     }
 }

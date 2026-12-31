@@ -128,22 +128,99 @@ class WebCronTest extends Base
         $this->assertFalse($cron->maybeRun($now));
     }
 
-    public function testLayoutHookClaimsASlotAndRendersNothing(): void
+    public function testAPageVisitSweepsOnlyAfterTheResponseHasBeenSent(): void
     {
-        (new Plugin($this->container))->initialize();
+        $steps = [];
+        $deferred = [];
+        $this->armedPlugin($steps, $deferred);
         $config = $this->container['configModel'];
-        $config->save(['deed_refresh_hour' => '0']);
-        $this->container['deedDomainModel']->create('example.com', 1);
-        $service = $this->getMockBuilder(stdClass::class)->addMethods(['sweep'])->getMock();
-        $service->expects($this->once())->method('sweep');
-        $this->container['deedRefreshService'] = $service;
-
-        $hook = $this->container['helper']->getHelper('hook');
         $before = time();
-        $this->assertSame('', $hook->render('template:layout:top'));
+
+        $this->assertSame('', $this->container['helper']->getHelper('hook')->render('template:layout:top'));
+        $this->assertSame([], $steps, 'The page must not wait for the sweep.');
+        $this->assertSame('', $config->getOption('deed_last_sweep'));
+        $this->assertCount(1, $deferred);
+
+        $deferred[0]();
+        $this->assertSame(['response sent', 'sweep'], $steps);
         $claimedAt = (int) $config->getOption('deed_last_sweep');
         $this->assertGreaterThanOrEqual($before, $claimedAt);
         $this->assertLessThanOrEqual(time(), $claimedAt);
-        $this->assertSame('', $hook->render('template:layout:top'));
+
+        $this->container['helper']->getHelper('hook')->render('template:layout:top');
+        $this->assertCount(1, $deferred, 'The slot is taken, so nothing is left to do after this page.');
+    }
+
+    public function testTwoPagesThatFinishTogetherSweepOnce(): void
+    {
+        $steps = [];
+        $deferred = [];
+        $this->armedPlugin($steps, $deferred);
+        $hook = $this->container['helper']->getHelper('hook');
+        $hook->render('template:layout:top');
+        $hook->render('template:layout:top');
+
+        array_map(static fn (callable $work) => $work(), $deferred);
+        $this->assertSame(['response sent', 'sweep', 'response sent'], $steps);
+    }
+
+    public function testPageVisitsLeaveTheWorkToForeman(): void
+    {
+        $steps = [];
+        $deferred = [];
+        $this->armedPlugin($steps, $deferred);
+        // Plugins load in alphabetical order, so Foreman arrives after Deed.
+        $this->container['foreman'] = new stdClass();
+
+        $this->container['helper']->getHelper('hook')->render('template:layout:top');
+        $this->assertSame([], $deferred);
+        $this->assertSame('', $this->container['configModel']->getOption('deed_last_sweep'));
+    }
+
+    public function testAFailureAfterTheResponseIsLoggedAndGoesNoFurther(): void
+    {
+        $steps = [];
+        $deferred = [];
+        $this->armedPlugin($steps, $deferred);
+        $this->container['helper']->getHelper('hook')->render('template:layout:top');
+        unset($this->container['deedRefreshService']);
+        $this->container['deedRefreshService'] = static function () {
+            throw new RuntimeException('Sweep failed');
+        };
+        $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
+        $logger->expects($this->once())->method('error')->with('Deed web-cron failed: Sweep failed');
+        unset($this->container['logger']);
+        $this->container['logger'] = $logger;
+
+        $deferred[0]();
+        $this->assertSame(['response sent'], $steps);
+    }
+
+    /**
+     * @param list<string> $steps
+     * @param list<callable> $deferred
+     */
+    private function armedPlugin(array &$steps, array &$deferred): void
+    {
+        (new Plugin($this->container))->initialize();
+        $this->container['configModel']->save(['deed_refresh_hour' => '0']);
+        $this->container['deedDomainModel']->create('example.com', 1);
+        $service = $this->getMockBuilder(stdClass::class)->addMethods(['sweep'])->getMock();
+        $service->method('sweep')->willReturnCallback(static function () use (&$steps): void {
+            $steps[] = 'sweep';
+        });
+        $this->container['deedRefreshService'] = $service;
+        $this->container['deedWebCron'] = new WebCron(
+            $this->container,
+            static function (callable $work) use (&$deferred): void {
+                $deferred[] = $work;
+            },
+            // False is what PHP-FPM answers when another plugin has already sent the response.
+            static function () use (&$steps): bool {
+                $steps[] = 'response sent';
+
+                return false;
+            }
+        );
     }
 }
